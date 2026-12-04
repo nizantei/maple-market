@@ -1,7 +1,9 @@
 # NiaDB permission request email — ready to send
 
-**Do not send yet.** The repo at the Live URL below has to exist and be public first,
-because NiaDB checks the project before answering ("the project has to be live first").
+**Status: the tool is built and tested (100 tests passing). One step left before sending —
+the repo has to be pushed public, because NiaDB checks the project before answering ("the
+project has to be live first"). Publishing was blocked by a permission guard and needs your
+go-ahead.**
 
 ---
 
@@ -40,11 +42,16 @@ address works just as well as your main one.
 The same address also has to go into the tool's config once it is built, so that the
 User-Agent it actually sends matches what this email promises.
 
-## Why it cannot go out today
+## What is left before sending
 
-`https://github.com/nizantei/maple-market` does not exist yet. Once the tool is built, the
-repo gets created with the required NiaDB credit in the README and the UI footer and pushed
-public — then this email is accurate and you send it.
+The code is complete, committed to `master`, and the NiaDB credit is in both the README and
+the UI footer. The repo at `https://github.com/nizantei/maple-market` has not been created
+yet, because making a repository public is irreversible and a permission guard stopped it.
+
+Once you approve that push, the Live URL becomes real and the email is accurate.
+
+The repo was scanned before publishing: 35 files, no email address, no credentials, and the
+local database is gitignored. The only personal detail in it is the GitHub username itself.
 
 ## No introduction, no pitch
 
