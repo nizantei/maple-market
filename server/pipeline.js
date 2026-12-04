@@ -1,0 +1,82 @@
+import { parsePaste } from './parse/detect.js';
+import { valuate } from './rank/valuation.js';
+import { classify } from './rank/profit.js';
+import { rankDeals } from './rank/rank.js';
+import { selectAlerts } from './alerts.js';
+
+function buildDeals(db, listings, settings, now, excludeBatchId = null) {
+  const deals = [];
+  const unknownItems = new Set();
+
+  for (const listing of listings) {
+    const reference = valuate({
+      item: db.findItem(listing.itemName),
+      history: db.historyFor(listing.itemName, { excludeBatchId }),
+      now,
+    });
+
+    if (reference.kind === 'unknown') unknownItems.add(listing.itemName);
+
+    const deal = classify(listing, reference, settings);
+    if (deal) deals.push(deal);
+  }
+
+  return { deals, unknownItems: [...unknownItems] };
+}
+
+// Rank everything currently stored, without importing anything new.
+export function currentDeals(db, { now }) {
+  const settings = db.getSettings();
+  const { deals } = buildDeals(db, db.openListings(), settings, now);
+  return rankDeals(deals, settings, { now, chased: db.chasedFingerprints() });
+}
+
+// Items currently stored that still have no reference price. Needed so a page
+// reload still shows them, not only the import that first saw them.
+export function currentUnknownItems(db, { now }) {
+  const settings = db.getSettings();
+  return buildDeals(db, db.openListings(), settings, now).unknownItems;
+}
+
+// Import a pasted blob, then rank and decide alerts in one pass.
+export function importPaste(db, rawText, { now }) {
+  const settings = db.getSettings();
+  const parsed = parsePaste(rawText, { now, world: settings.world });
+
+  // The batch is always recorded, successful or not, so an unreadable paste can
+  // be diagnosed later from its raw text.
+  const batchId = db.createBatch({
+    pastedAt: now,
+    format: parsed.format,
+    rowsParsed: parsed.listings.length,
+    rowsFailed: parsed.failed.length,
+    rawText,
+  });
+
+  if (!parsed.ok) {
+    return {
+      ok: false, error: parsed.error, preview: parsed.preview,
+      rowsParsed: 0, rowsFailed: 0, failed: [],
+      deals: [], alerts: [], unknownItems: [],
+    };
+  }
+
+  db.insertListings(parsed.listings, batchId);
+
+  // Value every listing against what was known before this paste, so a brand
+  // new item is reported as unknown rather than compared against itself.
+  const { deals, unknownItems } = buildDeals(db, db.openListings(), settings, now, batchId);
+  const ranked = rankDeals(deals, settings, { now, chased: db.chasedFingerprints() });
+
+  const alerts = selectAlerts(ranked, settings, {
+    alreadyAlerted: db.alertedFingerprints(),
+    watchlist: db.watchlistMap(),
+  });
+  if (alerts.length) db.markAlerted(alerts.map((a) => a.listing.fingerprint));
+
+  return {
+    ok: true, error: null, preview: parsed.preview,
+    rowsParsed: parsed.listings.length, rowsFailed: parsed.failed.length,
+    failed: parsed.failed, deals: ranked, alerts, unknownItems,
+  };
+}
