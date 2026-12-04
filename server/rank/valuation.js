@@ -1,5 +1,10 @@
 const DAY = 86_400_000;
 const MIN_SALES_FOR_CONFIDENCE = 5;
+// One sighting is not a market. A lone observation is usually the very listing
+// being judged, and valuing a listing against itself is circular: it yields a
+// negative margin, so the item would be quietly ignored instead of flagged as
+// needing a reference price.
+const MIN_SAMPLE_FOR_MARKET = 2;
 
 export function median(numbers) {
   if (!numbers.length) return null;
@@ -27,7 +32,7 @@ export function valuate({ item, history = [], now, windowDays = 7 }) {
   const usingSales = sales.length >= MIN_SALES_FOR_CONFIDENCE;
   const sample = usingSales ? sales : inWindow;
 
-  if (!sample.length) {
+  if (sample.length < MIN_SAMPLE_FOR_MARKET) {
     return {
       kind: 'unknown', npcSell: null, npcBuy: null,
       marketTypical: null, n: 0, confidence: 'low',

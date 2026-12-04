@@ -58,11 +58,22 @@ describe('valuate', () => {
   });
 
   it('ignores history outside the window', () => {
-    const history = [hist(100, 'sale', 1), hist(900, 'sale', 30)];
+    const history = [hist(100, 'sale', 1), hist(120, 'sale', 2), hist(9_000, 'sale', 30)];
     const ref = valuate({ item: null, history, now: NOW, windowDays: 7 });
 
-    expect(ref.n).toBe(1);
-    expect(ref.marketTypical).toBe(100);
+    // The 30-day-old outlier must not drag the estimate up.
+    expect(ref.n).toBe(2);
+    expect(ref.marketTypical).toBe(110);
+  });
+
+  it('returns unknown for a single observation, which is usually the listing itself', () => {
+    const ref = valuate({ item: null, history: [hist(999, 'asking')], now: NOW });
+    expect(ref.kind).toBe('unknown');
+  });
+
+  it('accepts two observations as a thin market estimate', () => {
+    const ref = valuate({ item: null, history: [hist(100, 'asking'), hist(200, 'asking')], now: NOW });
+    expect(ref).toMatchObject({ kind: 'market', marketTypical: 150, n: 2, confidence: 'low' });
   });
 
   it('returns unknown when there is neither NPC data nor history', () => {
