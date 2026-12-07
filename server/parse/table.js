@@ -15,6 +15,11 @@ const COLUMNS = [
   ['usual', 'typicalHint'], ['typical', 'typicalHint'], ['median', 'typicalHint'],
 ];
 
+// How many unreadable lines in a row mean the table has ended rather than that
+// the data is broken. Three tolerates a couple of genuinely malformed rows
+// mid-table while still stopping at a page footer.
+const TABLE_ENDS_AFTER_JUNK_RUN = 3;
+
 function splitRow(line) {
   return line.includes('\t') ? line.split('\t') : line.split(/ {2,}/);
 }
@@ -68,6 +73,7 @@ export function parseTable(raw, { now, world = null } = {}) {
 
   const listings = [];
   const failed = [];
+  let consecutiveJunk = 0;
 
   for (let i = headerIndex + 1; i < lines.length; i += 1) {
     const text = lines[i];
@@ -80,15 +86,25 @@ export function parseTable(raw, { now, world = null } = {}) {
     const itemName = at('itemName');
     const price = parseMeso(at('price') ?? '');
 
-    if (!itemName) {
-      failed.push({ line: i, text, reason: 'no item name' });
-      continue;
-    }
-    if (price === null) {
-      failed.push({ line: i, text, reason: 'unreadable price' });
+    if (!itemName || price === null) {
+      failed.push({
+        line: i, text,
+        reason: itemName ? 'unreadable price' : 'no item name',
+      });
+      consecutiveJunk += 1;
+
+      // A copied table is contiguous, so a run of unreadable lines means the
+      // table ended and the page's own footer has begun. Those lines are not
+      // broken data and must not be reported as such: on a whole-page paste
+      // they would cry wolf every single time.
+      if (consecutiveJunk >= TABLE_ENDS_AFTER_JUNK_RUN) {
+        failed.splice(failed.length - consecutiveJunk, consecutiveJunk);
+        break;
+      }
       continue;
     }
 
+    consecutiveJunk = 0;
     const status = (at('status') ?? '').toLowerCase();
     const listing = {
       itemName,

@@ -107,6 +107,40 @@ describe('parseTable', () => {
     expect(failed[0].text).toContain('Broken Row');
   });
 
+  it('handles a whole-page copy: skips the chrome above and the footer below', () => {
+    const pasted = [
+      'Heads up', 'niadb', 'MapleStory Classic', 'Market', 'Log In',
+      'Free Market Deals',
+      'Item\tPrice\tQty\tChannel\tShop',
+      'Blue Potion\t180\t100\tCh 12\tCheap Pots',
+      'White Potion\t250\t60\tCh 7\tPotionKing',
+      'A cozy fan database kept by a little cat family.',
+      'BROWSE ALL', 'Items', 'Monsters', 'Privacy', 'Terms', 'English',
+    ].join('\n');
+
+    const { listings, failed } = parseTable(pasted, { now: NOW, world: 'Windia' });
+
+    expect(listings).toHaveLength(2);
+    // The footer is not broken data, it is the end of the table. Reporting it
+    // as unreadable would cry wolf on every single paste.
+    expect(failed).toEqual([]);
+  });
+
+  it('keeps going past one or two broken rows inside the table', () => {
+    const pasted = [
+      'Item\tPrice',
+      'Blue Potion\t180',
+      'Broken A\tnope',
+      'Broken B\tnope',
+      'Arrow\t10',
+    ].join('\n');
+
+    const { listings, failed } = parseTable(pasted, { now: NOW, world: 'Windia' });
+
+    expect(listings.map((l) => l.itemName)).toEqual(['Blue Potion', 'Arrow']);
+    expect(failed).toHaveLength(2);
+  });
+
   it('throws a tagged error when no header row can be found', () => {
     expect(() => parseTable('just some prose\nwith no columns', { now: NOW }))
       .toThrowError(/no header row/i);
