@@ -3,3 +3,4 @@ data/maple.db
 data/maple.db-*
 .playwright-mcp/
 .env
+data/last-paste.txt

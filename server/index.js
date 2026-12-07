@@ -1,6 +1,6 @@
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
@@ -43,7 +43,17 @@ app.get('/api/state', () => ({
 }));
 
 app.post('/api/import', (req) => {
-  const result = importPaste(db, req.body?.text ?? '', { now: Date.now() });
+  const text = req.body?.text ?? '';
+  const result = importPaste(db, text, { now: Date.now() });
+
+  // Keep the last paste on disk. When a paste yields nothing there is no way to
+  // tell why without seeing the exact text the browser put on the clipboard,
+  // and the user cannot be asked to read their own clipboard back to us.
+  // Local file, gitignored, overwritten each time.
+  try {
+    writeFileSync(join(root, 'data', 'last-paste.txt'), text, 'utf8');
+  } catch { /* diagnostics must never break an import */ }
+
   return { ...result, deals: withIcons(result.deals), alerts: withIcons(result.alerts) };
 });
 

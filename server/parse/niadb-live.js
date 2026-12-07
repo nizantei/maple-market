@@ -3,29 +3,106 @@ import { fingerprint } from '../lib/fingerprint.js';
 
 // Parser for a whole-page copy of NiaDB's live Free Market prices page.
 //
-// Richer than the deals page: it carries the seller, the room, and a SOLD
-// marker that makes a row a completed sale rather than an asking price.
+// Richer than the deals page: it carries the seller, the room, a SOLD marker
+// that makes a row a completed sale rather than an asking price, and sometimes
+// an "N% under" note that reveals what the item usually goes for.
 //
-// Copying the page yields six tab separated fields per row, but several of
-// those fields hold more than one line, so the rows do not line up with the
-// lines of text. Splitting the whole block on tabs and taking six fields at a
-// time is what recovers them:
+// A browser copy of this page is LINE based, not tab based. Each listing is a
+// little block of lines, and only the quantity/location line carries tabs:
 //
-//   "Leather\nMonster Drop\n" | "\n75\nSOLD" | "x57"
-//   | "Ch 8 · Room 8\nNemodol\n" | "Sold just now" | "\n\n\n"
+//   ""                          <- blank line between listings
+//   "Processed Wood"            <- item name
+//   "Crafting Material"         <- descriptor (zero or more lines)
+//   "250"                       <- price each
+//   "each"                      <- noise
+//   "16% under"                 <- how far under the usual price
+//   "x99\tCh 5 · Room 20"       <- quantity and location: the anchor
+//   "Juccool"                   <- seller
+//   "just now"                  <- when
+//   "Price dropped"             <- optional trailer
+//
+// An earlier version of this parser split the whole page on tabs and read six
+// fields per row. That shape does not survive a real Ctrl+A / Ctrl+C: without
+// tab-only lines to separate them the fields run together, and the parser read
+// zero rows out of every genuine paste. So the anchor is the one line whose
+// shape is unmistakable - a quantity and a channel, tab separated - and the
+// item is recovered by reading backwards from it and the seller forwards.
 
 const HEADER = 'ITEM\tPRICE EACH';
-// The location field is the one landmark every row has in the same place, so
-// it is what the reader steers by.
-const WHERE_ANCHOR = /ch\.?\s*\d+\s*(?:·|\||-)?\s*room/i;
 
-const lines = (field) =>
-  String(field ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+const QTY = /^x\s*([\d,]+)$/i;
+const QTY_SET = /^([\d,]+)\s*sets?$/i;
+const WHERE = /ch\.?\s*\d+|room\s*\w+|not given/i;
 
-function parseQuantity(field) {
-  const t = String(field ?? '').trim();
-  const m = /x\s*([\d,]+)/i.exec(t) || /^([\d,]+)\s*set/i.exec(t);
-  return m ? Number(m[1].replace(/,/g, '')) : 1;
+// Lines that sit inside a block but are not the item, its price, the seller or
+// the time. Exact matches only, so an item genuinely called "Each" survives.
+const NOISE = /^(each|a set|sold|new|new listing|price dropped|price raised|actions|item|qty|where|when|price each)$/i;
+const UNDER = /^(\d+(?:\.\d+)?)\s*%\s*under$/i;
+const OVER = /^(\d+(?:\.\d+)?)\s*%\s*over$/i;
+
+// "just now", "Sold just now", "5m ago", "2h ago".
+const LOOKS_LIKE_TIME = /^(sold\s+)?(just now|\d+(?:\.\d+)?\s*[smhd]\b)/i;
+
+// The anchor line: a quantity and a location, in that order, separated by
+// tabs, optionally preceded by a SOLD marker. Requiring both parts is what
+// keeps a stray tab elsewhere in the page from being mistaken for a row.
+function readAnchor(line) {
+  const parts = String(line ?? '').split('\t').map((p) => p.trim());
+  let quantity = null;
+  let where = null;
+  let sold = false;
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^sold$/i.test(part)) { sold = true; continue; }
+
+    const q = QTY.exec(part) ?? QTY_SET.exec(part);
+    if (q && quantity === null) {
+      quantity = Number(q[1].replace(/,/g, ''));
+      continue;
+    }
+    // Only after a quantity, so "Ch 5" alone is not a row.
+    if (quantity !== null && where === null && WHERE.test(part)) where = part;
+  }
+
+  return quantity === null || where === null ? null : { quantity, where, sold };
+}
+
+// Read an item out of the lines above its anchor. The price is found by
+// elimination: it is the last line that reads as money, which works because
+// the name and descriptor never do ("100% success" and "CLEAN 7 slots" are
+// not money) and nothing but noise follows it.
+function readBlock(block) {
+  let underPct = null;
+  const kept = [];
+
+  for (const line of block) {
+    const under = UNDER.exec(line);
+    if (under) { underPct = Number(under[1]) / 100; continue; }
+    if (OVER.test(line) || NOISE.test(line)) continue;
+    kept.push(line);
+  }
+
+  const trade = kept.some((l) => /^trade$/i.test(l));
+
+  let priceIndex = -1;
+  for (let i = kept.length - 1; i >= 0; i -= 1) {
+    if (parseMeso(kept[i]) !== null) { priceIndex = i; break; }
+  }
+
+  if (priceIndex <= 0) {
+    // No money line, or the very first line is the money line and so there is
+    // no name above it.
+    return { itemName: kept[0] ?? null, price: null, descriptor: null, underPct, trade };
+  }
+
+  return {
+    itemName: kept[0],
+    price: parseMeso(kept[priceIndex]),
+    descriptor: kept.slice(1, priceIndex).join(' · ') || null,
+    underPct,
+    trade,
+  };
 }
 
 // "Ch 8 · Room 8" -> channel 8, room "Room 8".
@@ -67,64 +144,74 @@ export function parseNiaDbLive(raw, { now, world = null } = {}) {
     throw err;
   }
 
-  const fields = text.slice(start).split('\t');
+  const all = text.slice(start).split('\n');
   const listings = [];
   const failed = [];
 
-  // Rows are nominally six fields, but a stray tab in any of them shifts
-  // everything after it. Anchoring on the location field instead, and reading
-  // backwards from it, resynchronises on every row rather than drifting.
-  for (let w = 3; w + 1 < fields.length; w += 1) {
-    if (!WHERE_ANCHOR.test(fields[w])) continue;
+  let i = 1; // line 0 is the header itself
+  let blockStart = 1;
 
-    const itemField = fields[w - 3];
-    const priceField = fields[w - 2];
-    const qtyField = fields[w - 1];
-    const whereField = fields[w];
-    const whenField = fields[w + 1];
+  while (i < all.length) {
+    const anchor = readAnchor(all[i]);
+    if (!anchor) { i += 1; continue; }
 
-    const itemLines = lines(itemField);
+    const block = all.slice(blockStart, i).map((l) => l.trim()).filter(Boolean);
+    const { itemName, price, descriptor, underPct, trade } = readBlock(block);
 
-    // The header's last cell ("ACTIONS") shares a field with the first item,
-    // so the first row would otherwise be called ACTIONS.
-    while (itemLines.length && /^(ACTIONS|ITEM|QTY|WHERE|WHEN|PRICE EACH)$/i.test(itemLines[0])) {
-      itemLines.shift();
+    // The seller and the time sit on the next two non-empty lines. Consuming
+    // them here is what stops them leaking into the following block.
+    let j = i + 1;
+    const nextLine = () => {
+      while (j < all.length && !all[j].trim()) j += 1;
+      return j < all.length ? all[j++].trim() : null;
+    };
+
+    let seller = nextLine();
+    let when = seller;
+
+    // A row with no seller puts the time where the seller would be.
+    if (seller !== null && LOOKS_LIKE_TIME.test(seller)) {
+      seller = null;
+    } else {
+      when = nextLine();
     }
 
-    const itemName = itemLines[0];
-    if (!itemName) continue;
+    i = j;
+    blockStart = j;
 
-    const priceLines = lines(priceField);
-    const price = parseMeso(priceLines[0] ?? '');
+    if (!itemName) continue;
 
     if (price === null) {
       // "Trade" means the seller wants goods, not mesos. Not a failure.
-      if (!/^trade$/i.test(priceLines[0] ?? '')) {
-        failed.push({ line: w, text: `${itemName} / ${priceLines.join(' ')}`, reason: 'unreadable price' });
+      if (!trade) {
+        failed.push({ line: i, text: `${itemName} / ${block.join(' | ')}`, reason: 'unreadable price' });
       }
       continue;
     }
 
-    const whereLines = lines(whereField);
-    const { channel, fmRoom } = parseWhere(whereLines[0]);
-    const sold = /sold/i.test(priceField) || /sold/i.test(whenField ?? '');
+    const { channel, fmRoom } = parseWhere(anchor.where);
+    const sold = anchor.sold || /^sold/i.test(String(when ?? ''));
 
     const listing = {
       itemName,
       price,
-      quantity: parseQuantity(qtyField),
+      quantity: anchor.quantity,
       world,
       channel,
       fmRoom,
       shopName: null,
-      seller: whereLines[1] ?? null,
+      seller,
       // A SOLD row is a completed sale. It feeds price history and is never
       // offered as something to buy.
       kind: sold ? 'sold' : 'asking',
-      seenAt: parseWhen(whenField, now),
-      typicalHint: null,
+      seenAt: parseWhen(when, now),
+      // "16% under" beside a price states what the item usually costs, which
+      // is a far better reference than anything inferred from sightings.
+      typicalHint: underPct !== null && underPct < 1
+        ? Math.round(price / (1 - underPct))
+        : null,
       // The grey line under the name: "Potion", "Monster Drop", "60% success".
-      descriptor: itemLines[1] ?? null,
+      descriptor,
     };
     listing.fingerprint = fingerprint(listing);
     listings.push(listing);

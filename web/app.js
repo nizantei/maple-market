@@ -9,6 +9,11 @@ let watchlist = [];
 let selected = 0;
 let view = 'cards';
 let filter = '';
+// Stale listings are hidden by default. A greyed-out card still reads as a
+// deal, so showing a wall of them makes the app look full when it has nothing
+// to offer. They stay one click away, because an old row is still a hint.
+let showStale = false;
+let settings = {};
 
 async function api(path, body) {
   const res = await fetch(path, body
@@ -83,36 +88,52 @@ function cardHtml(deal, index, isNew) {
     </article>`;
 }
 
-function visibleDeals() {
-  if (!filter) return deals;
-  const q = filter.toLowerCase();
-  return deals.filter((d) => {
-    const l = d.listing;
-    return `${l.itemName} ${l.descriptor ?? ''} ${l.seller ?? ''} ch ${l.channel ?? ''} ${l.fmRoom ?? ''}`
-      .toLowerCase().includes(q);
-  });
+function matchesFilter(d) {
+  if (!filter) return true;
+  const l = d.listing;
+  return `${l.itemName} ${l.descriptor ?? ''} ${l.seller ?? ''} ch ${l.channel ?? ''} ${l.fmRoom ?? ''}`
+    .toLowerCase().includes(filter.toLowerCase());
 }
 
-// Say plainly how much of the list is actually actionable. Most of it usually
-// is not, and hiding that would make the tool look better than it is.
-function renderSummary(list) {
-  const fresh = list.filter((d) => !d.stale);
+function visibleDeals() {
+  return deals.filter((d) => matchesFilter(d) && (showStale || !d.stale));
+}
+
+// Say plainly how much of the list is actually actionable, and when nothing
+// is, say what to do about it. A count on its own ("0 fresh") tells the user a
+// fact but not a next step, which is the same as telling them nothing.
+function renderSummary() {
+  const all = deals.filter(matchesFilter);
+  const fresh = all.filter((d) => !d.stale);
   const solid = fresh.filter((d) => d.confidence === 'high');
   const shaky = fresh.length - solid.length;
-  const stale = list.length - fresh.length;
+  const stale = all.length - fresh.length;
+  const summary = $('#summary');
 
-  if (!list.length) { $('#summary').textContent = ''; return; }
+  if (!all.length) { summary.innerHTML = ''; return; }
 
-  $('#summary').innerHTML = `
-    <b>${solid.length} worth walking to</b> right now
-    <span class="muted">· ${shaky} unverified · ${stale} too old to trust
-    · keep the Live prices tab open, it gathers ~3-4 rows a minute</span>`;
+  const toggle = stale
+    ? ` <button id="toggle-stale" class="linky">${showStale ? 'hide' : 'show'} the ${stale} old ${stale === 1 ? 'one' : 'ones'}</button>`
+    : '';
+
+  if (!fresh.length) {
+    const limit = settings.maxListingAgeMin ?? 15;
+    summary.innerHTML = `<b class="cold">Nothing fresh to buy.</b>
+      <span class="muted">Every one of these ${stale} listings is older than your
+      ${limit}-minute limit, so they are almost certainly sold already.
+      Go to the Live prices tab, press Ctrl+A then Ctrl+C, and paste it above.</span>${toggle}`;
+    return;
+  }
+
+  summary.innerHTML = `<b>${solid.length} worth walking to</b> right now
+    <span class="muted">· ${shaky} unverified${stale ? ` · ${stale} too old to trust` : ''}
+    · keep the Live prices tab open, it gathers ~3-4 rows a minute</span>${toggle}`;
 }
 
 function render(newFingerprints = new Set()) {
   const list = visibleDeals();
-  $('#empty').hidden = list.length > 0;
-  renderSummary(list);
+  $('#empty').hidden = list.length > 0 || deals.length > 0;
+  renderSummary();
   $('#deal-cards').hidden = view !== 'cards';
   $('#trip-view').hidden = view !== 'trips';
 
@@ -208,7 +229,8 @@ function notify(alerts) {
   } catch { /* audio is a nicety, never a failure */ }
 }
 
-function fillSettings(settings) {
+function fillSettings(incoming) {
+  settings = incoming ?? {};
   for (const input of $('#settings').elements) {
     if (input.name && settings[input.name] !== undefined) input.value = settings[input.name];
   }
@@ -227,6 +249,22 @@ async function refresh() {
   renderUnknown();
 }
 
+// The commonest cause of an empty read, by far: the Live prices table draws
+// its headers immediately but fills the rows in a moment later, so copying the
+// instant the tab opens captures the headings and nothing else. Say that first.
+function pasteAdvice(text) {
+  const lines = text.split('\n').filter((l) => l.trim()).length;
+  const headerOnly = /item|price each|qty|where|when/i.test(text) && lines < 25;
+  return `<span class="muted">${headerOnly
+    ? `That looks like the Live prices page <b>before its rows loaded</b> — ${lines} lines,
+       headings but no listings. Go back to the tab, wait until you can see rows of
+       items on screen, then Ctrl+A, Ctrl+C and paste again.`
+    : `${lines} lines came through but no price table was in them. Copy the
+       <b>Live prices</b> page itself: click once on the page, wait for the rows to
+       show, then Ctrl+A, Ctrl+C.`}
+    <br>The exact text was kept in <code>data/last-paste.txt</code> if it needs checking.</span>`;
+}
+
 $('#import-btn').addEventListener('click', async () => {
   const text = $('#paste').value;
   if (!text.trim()) return;
@@ -239,7 +277,8 @@ $('#import-btn').addEventListener('click', async () => {
 
   if (!result.ok) {
     report.className = 'error';
-    report.textContent = `Could not read that. ${result.error}`;
+    report.innerHTML = `${esc(result.error)}
+      ${pasteAdvice(text)}`;
     return;
   }
 
@@ -247,15 +286,27 @@ $('#import-btn').addEventListener('click', async () => {
   deals = result.deals;
   unknownItems = result.unknownItems;
 
-  report.textContent = [
-    `${result.format.replace('niadb-', 'NiaDB ')}`,
-    `${result.rowsParsed} rows`,
-    `${result.deals.length} deals`,
-    result.npcPricesLearned ? `${result.npcPricesLearned} NPC prices` : null,
-    result.rowsFailed ? `${result.rowsFailed} unreadable` : null,
-  ].filter(Boolean).join(' · ');
+  // A paste that reads nothing is a failure, even though the request
+  // succeeded. Saying "0 rows" beside a deal count from an older paste reads
+  // as if it worked, so say what went wrong and what to try.
+  if (result.rowsParsed === 0) {
+    report.className = 'error';
+    report.innerHTML = `Read 0 listings out of that.
+      ${pasteAdvice(text)}`;
+  } else {
+    report.className = '';
+    report.textContent = [
+      `${result.format.replace('niadb-', 'NiaDB ')}`,
+      `${result.rowsParsed} rows read`,
+      `${result.deals.length} deals`,
+      result.npcPricesLearned ? `${result.npcPricesLearned} NPC prices` : null,
+      result.rowsFailed ? `${result.rowsFailed} unreadable` : null,
+    ].filter(Boolean).join(' · ');
+  }
 
-  $('#paste').value = '';
+  // Keep the text on a failed read so it can be retried or inspected; only
+  // clear it once something actually came through.
+  if (result.rowsParsed > 0) $('#paste').value = '';
   selected = 0;
   render(new Set(deals.map((d) => d.listing.fingerprint).filter((fp) => !before.has(fp))));
   renderUnknown();
@@ -272,6 +323,14 @@ $('#settings').addEventListener('submit', async (e) => {
 });
 
 $('#filter').addEventListener('input', (e) => { filter = e.target.value.trim(); render(); });
+
+// The summary is rewritten on every render, so the toggle inside it is bound
+// by delegation rather than directly.
+$('#summary').addEventListener('click', (e) => {
+  if (!e.target.closest('#toggle-stale')) return;
+  showStale = !showStale;
+  render();
+});
 
 $('#view-cards').addEventListener('click', () => {
   view = 'cards';

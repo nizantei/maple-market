@@ -4,53 +4,74 @@ import { parseNiaDbLive, looksLikeNiaDbLive } from '../server/parse/niadb-live.j
 const NOW = 1_764_800_000_000;
 const MIN = 60_000;
 
-// Mirrors a whole-page copy of the live Free Market page. Each row is six tab
-// separated fields, but several fields hold more than one line, so rows do not
-// line up with lines of text. Items and sellers here are invented.
+// Mirrors the line shape a real browser Ctrl+A / Ctrl+C produces on the live
+// Free Market page: each listing is a block of lines, and only the
+// quantity/location line carries tabs. Items, sellers and prices are invented;
+// only the structure is copied from the real page.
+//
+// This fixture replaced one that had tab-only separator lines between the
+// fields. That shape read perfectly and never occurred in practice, so the
+// parser it protected read zero rows out of every genuine paste.
 const PAGE = [
   'niadb',
   'Free Market Prices',
-  'Selling',
-  'Filters',
-  'ITEM\tPRICE EACH\tQTY\tWHERE\tWHEN\t',
-  'ACTIONS',
-  '',
+  'Windia',
+  'Last 24 hours',
+  '380,076',
+  'prices observed',
+  'ITEM\tPRICE EACH\tQTY\tWHERE\tWHEN\tACTIONS',
   '',
   'Demo Catalyst',
   'Stimulator',
-  '\t',
   '30.0k',
   'SOLD\tx1\tCh 8 · Room 8',
   'Nemodol',
-  '\tSold just now\t',
-  '',
+  'Sold just now\t',
   '',
   'Sample Leather',
   'Monster Drop',
-  '\t',
   '75',
-  '\tx57\tCh 12 · Room 3',
+  'x57\tCh 12 · Room 3',
   'someseller',
-  '\t5m ago\t',
+  '5m ago\t',
   '',
+  'Invented Helm',
+  'CLEAN ACC 5 · DEX 5 · W. DEF 53 (-1) · 7 slots',
+  '18k',
+  'x1\tCh 15 · Room 8',
+  'Diomedea',
+  'just now',
+  'Price dropped',
+  '',
+  'Pretend Wood',
+  'Crafting Material',
+  '250',
+  'each',
+  '16% under',
+  'x99\tCh 5 · Room 20',
+  'Juccool',
+  'just now\t',
   '',
   'Barter Only Hat',
   'Cash Weapon',
-  '\t',
   'Trade',
-  '\tx1\tCh 2 · Room 8',
+  'x1\tCh 2 · Room 8',
   'neoncat',
-  '\tjust now\t',
+  'just now\t',
   '',
-  '',
-  'Demo Top',
+  'Made Up Star',
   'Throwing Star',
-  '\t',
   '310k',
   'a set',
-  '\t1 set\tCh 6 · Room 15',
+  '1 set\tCh 6 · Room 15',
   'looseball',
-  '\t2h ago\t',
+  '2h ago\t',
+  '',
+  'Nameless Cape',
+  'Monster Drop',
+  '4,200',
+  'x3\tCh 21 · Room 1',
+  'just now\t',
   '',
 ].join('\n');
 
@@ -68,16 +89,18 @@ describe('parseNiaDbLive', () => {
   const { listings, failed } = parseNiaDbLive(PAGE, { now: NOW, world: 'Windia' });
   const byName = (n) => listings.find((l) => l.itemName === n);
 
-  it('reads every row that has a price', () => {
+  it('reads every row that has a price, from a real browser copy', () => {
     expect(failed).toEqual([]);
     expect(listings.map((l) => l.itemName)).toEqual([
-      'Demo Catalyst', 'Sample Leather', 'Demo Top',
+      'Demo Catalyst', 'Sample Leather', 'Invented Helm', 'Pretend Wood',
+      'Made Up Star', 'Nameless Cape',
     ]);
   });
 
-  it('does not name the first row after the ACTIONS header cell', () => {
-    expect(byName('ACTIONS')).toBeUndefined();
-    expect(listings[0].itemName).toBe('Demo Catalyst');
+  it('never takes a header cell for an item', () => {
+    for (const bad of ['ACTIONS', 'ITEM', 'PRICE EACH', 'QTY', 'WHERE', 'WHEN']) {
+      expect(byName(bad)).toBeUndefined();
+    }
   });
 
   it('marks a SOLD row as a completed sale, not something to buy', () => {
@@ -91,9 +114,33 @@ describe('parseNiaDbLive', () => {
     });
   });
 
-  it('keeps the descriptor line under the item name', () => {
+  it('keeps the descriptor under the item name', () => {
     expect(byName('Sample Leather').descriptor).toBe('Monster Drop');
-    expect(byName('Demo Catalyst').descriptor).toBe('Stimulator');
+    expect(byName('Invented Helm').descriptor)
+      .toBe('CLEAN ACC 5 · DEX 5 · W. DEF 53 (-1) · 7 slots');
+  });
+
+  it('does not mistake a stat line or a success rate for a price', () => {
+    // "CLEAN ... W. DEF 53 (-1) ... 7 slots" holds plenty of digits.
+    expect(byName('Invented Helm').price).toBe(18_000);
+  });
+
+  it('reads the usual price out of an "N% under" note', () => {
+    // 250 at 16% under means the usual price is 250 / 0.84.
+    expect(byName('Pretend Wood')).toMatchObject({
+      price: 250, quantity: 99, typicalHint: 298, channel: 5, fmRoom: 'Room 20',
+    });
+  });
+
+  it('leaves the usual price unknown when no note is printed', () => {
+    expect(byName('Sample Leather').typicalHint).toBeNull();
+  });
+
+  it('is not derailed by a "Price dropped" trailer under a row', () => {
+    // The trailer belongs to the row above it, so the next item must still be
+    // read by its own name rather than called "Price dropped".
+    expect(byName('Price dropped')).toBeUndefined();
+    expect(byName('Pretend Wood')).toBeDefined();
   });
 
   it('skips a barter listing without calling it a failure', () => {
@@ -102,22 +149,33 @@ describe('parseNiaDbLive', () => {
   });
 
   it('reads a quantity written as a set', () => {
-    expect(byName('Demo Top')).toMatchObject({ price: 310_000, quantity: 1 });
+    expect(byName('Made Up Star')).toMatchObject({ price: 310_000, quantity: 1 });
+  });
+
+  it('copes with a row that has no seller', () => {
+    expect(byName('Nameless Cape')).toMatchObject({
+      price: 4_200, quantity: 3, seller: null, channel: 21, seenAt: NOW,
+    });
   });
 
   it('turns relative times into timestamps', () => {
     expect(byName('Demo Catalyst').seenAt).toBe(NOW);
     expect(byName('Sample Leather').seenAt).toBe(NOW - 5 * MIN);
-    expect(byName('Demo Top').seenAt).toBe(NOW - 120 * MIN);
+    expect(byName('Made Up Star').seenAt).toBe(NOW - 120 * MIN);
   });
 
   it('gives every listing a fingerprint', () => {
     for (const l of listings) expect(l.fingerprint).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it('resynchronises on each row rather than drifting on a stray tab', () => {
-    // Every row still lands on its own seller, which only holds if the reader
-    // re-anchors instead of counting fields from the start.
-    expect(listings.map((l) => l.seller)).toEqual(['Nemodol', 'someseller', 'looseball']);
+  it('keeps each row on its own seller rather than drifting', () => {
+    expect(listings.map((l) => l.seller)).toEqual([
+      'Nemodol', 'someseller', 'Diomedea', 'Juccool', 'looseball', null,
+    ]);
+  });
+
+  it('ignores the figures in the page furniture above the table', () => {
+    // "380,076 prices observed" sits above the header and must not become a row.
+    expect(listings.some((l) => l.price === 380_076)).toBe(false);
   });
 });
