@@ -249,6 +249,30 @@ async function refresh() {
   renderUnknown();
 }
 
+// Where a paste's rows went. Three cards out of fifty rows is normal, but
+// without an accounting the other forty-seven look lost, and a tool that
+// looks like it is losing data does not get trusted.
+function renderFunnel(funnel) {
+  const box = $('#funnel');
+  if (!funnel || !funnel.read) { box.hidden = true; return; }
+
+  const steps = [
+    [funnel.sold, 'already sold', 'they teach it prices, you cannot buy them'],
+    [funnel.tooOld, 'too old', `past your ${settings.maxListingAgeMin ?? 15}-minute limit`],
+    [funnel.noReference, 'no usual price yet', 'it will not guess what these are worth'],
+    [funnel.notCheaper, 'not below usual', 'priced at or above the going rate'],
+    [funnel.tooSmall, 'too small to bother', `under ${fmt(settings.minTripProfit ?? 500)} profit a trip`],
+  ].filter(([n]) => n > 0);
+
+  box.hidden = false;
+  box.innerHTML = `
+    <b>${funnel.read} rows read</b> →
+    ${steps.map(([n, label, why]) =>
+      `<span class="step" title="${esc(why)}">${n} ${esc(label)}</span>`).join(' · ')}
+    ${steps.length ? '·' : ''}
+    <b class="win">${funnel.worthWalking} worth walking to</b>`;
+}
+
 // The commonest cause of an empty read, by far: the Live prices table draws
 // its headers immediately but fills the rows in a moment later, so copying the
 // instant the tab opens captures the headings and nothing else. Say that first.
@@ -298,10 +322,10 @@ $('#import-btn').addEventListener('click', async () => {
     report.textContent = [
       `${result.format.replace('niadb-', 'NiaDB ')}`,
       `${result.rowsParsed} rows read`,
-      `${result.deals.length} deals`,
       result.npcPricesLearned ? `${result.npcPricesLearned} NPC prices` : null,
       result.rowsFailed ? `${result.rowsFailed} unreadable` : null,
     ].filter(Boolean).join(' · ');
+    renderFunnel(result.funnel);
   }
 
   // Keep the text on a failed read so it can be retried or inspected; only

@@ -113,3 +113,53 @@ describe('currentDeals', () => {
     expect(currentDeals(db, { now: NOW })).toEqual([]);
   });
 });
+
+describe('the funnel that accounts for every row', () => {
+  it('says where each row went, and the parts add up to the whole', () => {
+    const { funnel } = importPaste(db, PASTE, { now: NOW });
+
+    expect(funnel.read).toBe(2);
+    // Blue Potion at 180 against an NPC price of 220 is worth the walk;
+    // Unknown Thing has nothing to judge it against.
+    expect(funnel.worthWalking).toBe(1);
+    expect(funnel.noReference).toBe(1);
+
+    const accounted = funnel.sold + funnel.tooOld + funnel.noReference
+      + funnel.notCheaper + funnel.tooSmall + funnel.worthWalking;
+    expect(accounted).toBe(funnel.read);
+  });
+
+  it('counts a row that is too old rather than silently dropping it', () => {
+    // The live page states each row's age, so this one is two hours gone.
+    const stale = [
+      'Item\tPrice each\tQty\tWhere\tWhen\tActions',
+      '',
+      'Blue Potion',
+      'Potion',
+      '180',
+      'x100\tCh 12 · Room 4',
+      'someseller',
+      '2h ago\t',
+      '',
+    ].join('\n');
+    const { funnel } = importPaste(db, stale, { now: NOW });
+
+    expect(funnel.read).toBe(1);
+    expect(funnel.tooOld).toBe(1);
+    expect(funnel.worthWalking).toBe(0);
+  });
+
+  it('separates "cannot judge it" from "judged it, not cheap enough"', () => {
+    // Blue Potion at 219 is below the NPC price but not by enough to clear
+    // the discount threshold, which is a different answer from not knowing.
+    const paste = [
+      'Item\tPrice\tQty\tChannel\tShop',
+      'Blue Potion\t219\t1\tCh 12\tBarely Cheaper',
+    ].join('\n');
+    const { funnel } = importPaste(db, paste, { now: NOW });
+
+    expect(funnel.noReference).toBe(0);
+    expect(funnel.notCheaper + funnel.tooSmall).toBe(1);
+    expect(funnel.worthWalking).toBe(0);
+  });
+});

@@ -26,6 +26,59 @@ function buildDeals(db, listings, settings, now, excludeBatchId = null) {
   return { deals, unknownItems: [...unknownItems] };
 }
 
+// Account for every row in a paste: why each one is, or is not, something to
+// walk to. Three cards out of fifty rows is the ordinary outcome, and without
+// this the other forty-seven look like the tool lost them.
+//
+// The order of the tests is the order a person would ask the questions: can I
+// buy it at all, is it still there, do I know what it is worth, is it cheap,
+// is it worth the trip.
+function explain(db, listings, settings, now, excludeBatchId = null) {
+  const tally = {
+    read: listings.length,
+    sold: 0,
+    tooOld: 0,
+    noReference: 0,
+    notCheaper: 0,
+    tooSmall: 0,
+    worthWalking: 0,
+  };
+
+  for (const listing of listings) {
+    if (listing.kind === 'sold') { tally.sold += 1; continue; }
+
+    const ageMin = Math.max(0, Math.round((now - listing.seenAt) / 60_000));
+    if (ageMin > settings.maxListingAgeMin) { tally.tooOld += 1; continue; }
+
+    const reference = valuate({
+      item: db.findItem(listing.itemName),
+      history: db.historyFor(listing.itemName, { excludeBatchId }),
+      typicalHint: listing.typicalHint ?? null,
+      descriptor: listing.descriptor ?? null,
+      now,
+    });
+    if (reference.kind === 'unknown') { tally.noReference += 1; continue; }
+
+    const deal = classify(listing, reference, settings);
+    if (!deal) { tally.notCheaper += 1; continue; }
+
+    const qtyAffordable = Math.min(
+      listing.quantity ?? 1,
+      Math.floor(settings.budget / listing.price),
+    );
+    const tripProfit = Math.round(deal.unitMargin * qtyAffordable);
+
+    if (deal.unitMargin < settings.minProfitPerUnit || tripProfit < settings.minTripProfit) {
+      tally.tooSmall += 1;
+      continue;
+    }
+
+    tally.worthWalking += 1;
+  }
+
+  return tally;
+}
+
 // Rank everything currently stored, without importing anything new.
 export function currentDeals(db, { now }) {
   const settings = db.getSettings();
@@ -95,5 +148,6 @@ export function importPaste(db, rawText, { now }) {
     rowsParsed: parsed.listings.length, rowsFailed: parsed.failed.length,
     npcPricesLearned: (parsed.npcPrices ?? []).length,
     failed: parsed.failed, deals: ranked, alerts, unknownItems,
+    funnel: explain(db, parsed.listings, settings, now, batchId),
   };
 }
