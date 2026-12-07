@@ -66,6 +66,28 @@ describe('valuate', () => {
     expect(ref.marketTypical).toBe(110);
   });
 
+  it('prefers the usual price printed beside the listing over its own history', () => {
+    const ref = valuate({
+      item: null,
+      history: [hist(100, 'sale'), hist(120, 'sale'), hist(140, 'sale'),
+                hist(160, 'sale'), hist(180, 'sale')],
+      typicalHint: 500,
+      now: NOW,
+    });
+
+    expect(ref).toMatchObject({ kind: 'market', marketTypical: 500, confidence: 'high' });
+  });
+
+  it('keeps the NPC prices alongside the usual price when both are known', () => {
+    const ref = valuate({
+      item: { npcSellPrice: 50, npcBuyPrice: 7 }, typicalHint: 35, now: NOW,
+    });
+
+    expect(ref).toMatchObject({
+      kind: 'npc', npcSell: 50, npcBuy: 7, marketTypical: 35, confidence: 'high',
+    });
+  });
+
   it('returns unknown for a single observation, which is usually the listing itself', () => {
     const ref = valuate({ item: null, history: [hist(999, 'asking')], now: NOW });
     expect(ref.kind).toBe('unknown');

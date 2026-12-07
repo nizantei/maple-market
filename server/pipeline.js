@@ -12,6 +12,7 @@ function buildDeals(db, listings, settings, now, excludeBatchId = null) {
     const reference = valuate({
       item: db.findItem(listing.itemName),
       history: db.historyFor(listing.itemName, { excludeBatchId }),
+      typicalHint: listing.typicalHint ?? null,
       now,
     });
 
@@ -61,6 +62,13 @@ export function importPaste(db, rawText, { now }) {
     };
   }
 
+  // The NPC sell-back section tells us what an NPC pays. Recording it is what
+  // lets a RISK-FREE deal fire later, when some other section lists that same
+  // item below that price with a channel and room attached.
+  for (const p of parsed.npcPrices ?? []) {
+    db.setNpcBuyPrice(p.name, p.npcBuyPrice, 'https://meowdb.com/msclassic/free-market/deals');
+  }
+
   db.insertListings(parsed.listings, batchId);
 
   // Value every listing against what was known before this paste, so a brand
@@ -77,6 +85,7 @@ export function importPaste(db, rawText, { now }) {
   return {
     ok: true, error: null, preview: parsed.preview,
     rowsParsed: parsed.listings.length, rowsFailed: parsed.failed.length,
+    npcPricesLearned: (parsed.npcPrices ?? []).length,
     failed: parsed.failed, deals: ranked, alerts, unknownItems,
   };
 }

@@ -23,13 +23,22 @@ function routeText(l) {
     .filter(Boolean).join(' · ') || 'no location given';
 }
 
+// What you can realistically resell at, and the figures that set it. The
+// target is the number that actually drives the margin, so it leads; showing
+// only an NPC price of 50 would mislead when the going rate is 35.
 function refText(deal) {
   const r = deal.reference;
-  if (r.kind === 'npc') {
-    return `NPC ${fmt(r.npcSell ?? 0)}${r.npcBuy ? ` / buys ${fmt(r.npcBuy)}` : ''}`;
+  const basis = [];
+
+  if (r.npcSell !== null && r.npcSell !== undefined) basis.push(`NPC ${fmt(r.npcSell)}`);
+  if (r.marketTypical !== null && r.marketTypical !== undefined) {
+    basis.push(r.source === 'history'
+      ? `your median ${fmt(r.marketTypical)} (n=${r.n})`
+      : `usual ${fmt(r.marketTypical)}`);
   }
-  if (r.kind === 'market') return `typical ${fmt(r.marketTypical)} (n=${r.n})`;
-  return 'unknown';
+  if (r.npcBuy !== null && r.npcBuy !== undefined) basis.push(`NPC buys ${fmt(r.npcBuy)}`);
+
+  return `${fmt(deal.target)}<span class="basis">${basis.join(' · ') || 'no reference'}</span>`;
 }
 
 function render(newFingerprints = new Set()) {

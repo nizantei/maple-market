@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS listings (
   price INTEGER NOT NULL, quantity INTEGER NOT NULL,
   world TEXT, channel INTEGER, fm_room TEXT, shop_name TEXT, seller TEXT,
   kind TEXT NOT NULL, seen_at INTEGER NOT NULL,
-  imported_at INTEGER NOT NULL, import_batch_id INTEGER
+  imported_at INTEGER NOT NULL, import_batch_id INTEGER,
+  typical_hint REAL
 );
 CREATE TABLE IF NOT EXISTS price_history (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name_key TEXT NOT NULL,
@@ -46,7 +47,11 @@ CREATE TABLE IF NOT EXISTS settings (
 `;
 
 const DEFAULTS = {
-  budget: 1_000_000, min_profit_per_unit: 1, min_trip_profit: 500,
+  // Zero, not one: stacked goods earn through volume. Arrows at 0.3 with a
+  // 0.7 margin and 8,000 in stock are worth 5,600 on the trip, and a
+  // per-unit floor of 1 would throw that away. min_trip_profit is the
+  // filter that actually matters.
+  budget: 1_000_000, min_profit_per_unit: 0, min_trip_profit: 500,
   discount_threshold_pct: 0.1, resale_target_pct: 0.95,
   max_listing_age_min: 60, alert_trip_profit: 5_000, world: 'Windia',
 };
@@ -74,6 +79,13 @@ export function openDb(file) {
   const raw = new Database(file);
   raw.pragma('journal_mode = WAL');
   raw.exec(SCHEMA);
+
+  // Add columns introduced after a database was first created, so an existing
+  // local database keeps its history instead of having to be thrown away.
+  const columns = raw.prepare('PRAGMA table_info(listings)').all().map((c) => c.name);
+  if (!columns.includes('typical_hint')) {
+    raw.exec('ALTER TABLE listings ADD COLUMN typical_hint REAL');
+  }
 
   const cols = Object.keys(DEFAULTS);
   raw.prepare(
@@ -116,6 +128,18 @@ export function openDb(file) {
       });
     },
 
+    // Records what an NPC pays for an item, leaving every other field alone.
+    // A plain upsert would wipe the seeded sell price, which is read from a
+    // NiaDB page and must not be lost to an import that does not carry it.
+    setNpcBuyPrice(name, npcBuyPrice, sourceUrl = null) {
+      raw.prepare(`
+        INSERT INTO items (name_key, name, npc_buy_price, source_url, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(name_key) DO UPDATE SET
+          npc_buy_price = excluded.npc_buy_price, updated_at = excluded.updated_at
+      `).run(key(name), name, npcBuyPrice, sourceUrl, Date.now());
+    },
+
     findItem: (name) =>
       camel(raw.prepare('SELECT * FROM items WHERE name_key = ?').get(key(name))),
 
@@ -130,9 +154,9 @@ export function openDb(file) {
       const insertListing = raw.prepare(`
         INSERT OR IGNORE INTO listings
           (fingerprint, item_name, price, quantity, world, channel, fm_room, shop_name,
-           seller, kind, seen_at, imported_at, import_batch_id)
+           seller, kind, seen_at, imported_at, import_batch_id, typical_hint)
         VALUES (@fingerprint, @itemName, @price, @quantity, @world, @channel, @fmRoom,
-                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId)
+                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId, @typicalHint)
       `);
       const insertHistory = raw.prepare(
         `INSERT INTO price_history (name_key, price, quantity, seen_at, source, import_batch_id)
@@ -147,6 +171,7 @@ export function openDb(file) {
             quantity: l.quantity, world: l.world ?? null, channel: l.channel ?? null,
             fmRoom: l.fmRoom ?? null, shopName: l.shopName ?? null, seller: l.seller ?? null,
             kind: l.kind, seenAt: l.seenAt, importedAt: Date.now(), batchId,
+            typicalHint: l.typicalHint ?? null,
           });
           if (result.changes === 0) continue;
           inserted += 1;
@@ -229,7 +254,8 @@ export function openDb(file) {
 
     openListings: () => raw.prepare(
       `SELECT fingerprint, item_name AS itemName, price, quantity, world, channel,
-              fm_room AS fmRoom, shop_name AS shopName, seller, kind, seen_at AS seenAt
+              fm_room AS fmRoom, shop_name AS shopName, seller, kind, seen_at AS seenAt,
+              typical_hint AS typicalHint
        FROM listings WHERE kind = 'asking'`
     ).all(),
   };

@@ -83,6 +83,32 @@ describe('classify', () => {
     expect(deal.type).toBe('UNDERCUT');
   });
 
+  it('resells against the market price when it is below the NPC price', () => {
+    // The NPC charges 50 but players actually pay 35. Targeting 47 would be a
+    // fiction: nobody buys at 47 when the going rate is 35.
+    const ref = { ...npc(50, null), marketTypical: 35 };
+    const deal = classify(listing({ price: 20 }), ref, SETTINGS);
+
+    expect(deal.target).toBe(33);
+    expect(deal.unitMargin).toBe(13);
+  });
+
+  it('resells against the NPC price when it is below the market price', () => {
+    // Players will not pay 700 for something an NPC sells at 540.
+    const ref = { ...npc(540, null), marketTypical: 700 };
+    const deal = classify(listing({ price: 300 }), ref, SETTINGS);
+
+    expect(deal.target).toBe(513);
+  });
+
+  it('still fires RISK_FREE even when the resale ceiling is the market price', () => {
+    const ref = { ...npc(50, 40), marketTypical: 35 };
+    const deal = classify(listing({ price: 30 }), ref, SETTINGS);
+
+    expect(deal.type).toBe('RISK_FREE');
+    expect(deal.unitMargin).toBe(10);
+  });
+
   it('returns null for a price above the discount threshold', () => {
     expect(classify(listing({ price: 950 }), market(1000), SETTINGS)).toBeNull();
   });

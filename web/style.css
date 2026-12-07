@@ -46,6 +46,7 @@ tr.flash { animation:flash 1.2s ease-out; }
 .MARKET { background:var(--warn); color:#241a02; }
 .age-green { color:var(--good); } .age-amber { color:var(--warn); } .age-red { color:var(--bad); }
 .note { color:var(--warn); font-size:11px; }
+.basis { display:block; color:var(--dim); font-size:10px; font-weight:400; }
 .keys { color:var(--dim); font-size:11px; }
 #unknown-panel { margin-top:18px; border-top:1px solid var(--line); padding-top:10px; }
 #unknown-panel h2 { font-size:12px; text-transform:uppercase; color:var(--dim); margin:0 0 4px; }

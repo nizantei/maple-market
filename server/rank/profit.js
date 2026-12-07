@@ -17,14 +17,20 @@ export function classify(listing, reference, settings) {
       : null;
   };
 
+  // The resale ceiling is the LOWER of what the NPC charges and what the item
+  // actually goes for between players. An NPC price of 50 does not mean a
+  // buyer exists at 47 when the going rate is 35: players simply pay 35.
+  const ceilings = [reference.npcSell, reference.marketTypical]
+    .filter((v) => v !== null && v !== undefined && v > 0);
+  const ceiling = ceilings.length ? Math.min(...ceilings) : null;
+
   if (reference.kind === 'npc') {
     const riskFree = reference.npcBuy !== null && price < reference.npcBuy
       ? deal('RISK_FREE', reference.npcBuy, 'high')
       : null;
 
-    const undercut = reference.npcSell !== null
-      && price < reference.npcSell * (1 - discountThresholdPct)
-      ? deal('UNDERCUT', Math.round(reference.npcSell * resaleTargetPct), 'high')
+    const undercut = ceiling !== null && price < ceiling * (1 - discountThresholdPct)
+      ? deal('UNDERCUT', Math.round(ceiling * resaleTargetPct), 'high')
       : null;
 
     // Guaranteed profit beats probable profit, so RISK_FREE is reported as the
@@ -41,13 +47,9 @@ export function classify(listing, reference, settings) {
     return undercut;
   }
 
-  if (reference.kind === 'market' && reference.marketTypical !== null
-      && price < reference.marketTypical * (1 - discountThresholdPct)) {
-    return deal(
-      'MARKET',
-      Math.round(reference.marketTypical * resaleTargetPct),
-      reference.confidence
-    );
+  if (reference.kind === 'market' && ceiling !== null
+      && price < ceiling * (1 - discountThresholdPct)) {
+    return deal('MARKET', Math.round(ceiling * resaleTargetPct), reference.confidence);
   }
 
   return null;
