@@ -36,8 +36,10 @@ npm start
 
 Then open <http://127.0.0.1:5173> and allow notifications.
 
-To import: open NiaDB's Free Market deals page in a browser, select the table, copy, and
-paste into the box at the top of the page.
+To import: open NiaDB's Free Market deals page in a browser, press **Ctrl+A** then
+**Ctrl+C**, and paste into the box at the top of the page. There is no need to select the
+table carefully — the parser finds the header row, ignores the site chrome above it, and
+stops at the footer below it.
 
 ## Test it
 
