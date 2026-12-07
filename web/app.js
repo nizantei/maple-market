@@ -18,7 +18,9 @@ async function api(path, body) {
   return res.json();
 }
 
-const ageClass = (m) => (m < 15 ? 'age-green' : m < 60 ? 'age-amber' : 'age-red');
+// The live feed only carries ~10 minutes of sightings, so these thresholds
+// are what 'probably still there' actually looks like.
+const ageClass = (m) => (m < 5 ? 'age-green' : m < 15 ? 'age-amber' : 'age-red');
 const ageText = (m) => (m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`);
 
 function routeText(l) {
@@ -91,9 +93,26 @@ function visibleDeals() {
   });
 }
 
+// Say plainly how much of the list is actually actionable. Most of it usually
+// is not, and hiding that would make the tool look better than it is.
+function renderSummary(list) {
+  const fresh = list.filter((d) => !d.stale);
+  const solid = fresh.filter((d) => d.confidence === 'high');
+  const shaky = fresh.length - solid.length;
+  const stale = list.length - fresh.length;
+
+  if (!list.length) { $('#summary').textContent = ''; return; }
+
+  $('#summary').innerHTML = `
+    <b>${solid.length} worth walking to</b> right now
+    <span class="muted">· ${shaky} unverified · ${stale} too old to trust
+    · the live feed only covers the last ~10 minutes, so paste again every few minutes</span>`;
+}
+
 function render(newFingerprints = new Set()) {
   const list = visibleDeals();
   $('#empty').hidden = list.length > 0;
+  renderSummary(list);
   $('#deal-cards').hidden = view !== 'cards';
   $('#trip-view').hidden = view !== 'trips';
 

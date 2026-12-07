@@ -28,11 +28,13 @@ export function rankDeals(deals, settings, { now, chased }) {
     });
   }
 
-  // Stale rows stay visible but sort last: the user can still choose to gamble.
+  // Order: fresh before stale, then trustworthy before shaky, and only then by
+  // size. A shaky 199,000 built on two scattered sightings must not sit above a
+  // solid 4,700, because the top of this list is what gets acted on.
   scored.sort((a, b) =>
     Number(a.stale) - Number(b.stale)
-    || b.tripProfit - a.tripProfit
     || CONFIDENCE_ORDER[a.confidence] - CONFIDENCE_ORDER[b.confidence]
+    || b.tripProfit - a.tripProfit
     || a.ageMin - b.ageMin
   );
 

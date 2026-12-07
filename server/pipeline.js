@@ -13,6 +13,7 @@ function buildDeals(db, listings, settings, now, excludeBatchId = null) {
       item: db.findItem(listing.itemName),
       history: db.historyFor(listing.itemName, { excludeBatchId }),
       typicalHint: listing.typicalHint ?? null,
+      descriptor: listing.descriptor ?? null,
       now,
     });
 
@@ -67,6 +68,13 @@ export function importPaste(db, rawText, { now }) {
   // item below that price with a channel and room attached.
   for (const p of parsed.npcPrices ?? []) {
     db.setNpcBuyPrice(p.name, p.npcBuyPrice, 'https://meowdb.com/msclassic/free-market/deals');
+  }
+
+  // Remember every usual price the deals page printed, so live listings of
+  // the same item can be judged later even though the live feed omits it.
+  for (const l of parsed.listings) {
+    if (l.typicalHint) db.setMarketUsual(l.itemName, l.typicalHint);
+    l.source = parsed.format;
   }
 
   db.insertListings(parsed.listings, batchId);

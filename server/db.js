@@ -8,6 +8,7 @@ CREATE TABLE IF NOT EXISTS items (
   npc_sell_price INTEGER, npc_buy_price INTEGER,
   npc_shop_name TEXT, npc_shop_location TEXT,
   is_npc_item INTEGER NOT NULL DEFAULT 1,
+  market_usual INTEGER,
   source_url TEXT, updated_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS listings (
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS listings (
   world TEXT, channel INTEGER, fm_room TEXT, shop_name TEXT, seller TEXT,
   kind TEXT NOT NULL, seen_at INTEGER NOT NULL,
   imported_at INTEGER NOT NULL, import_batch_id INTEGER,
-  typical_hint REAL, descriptor TEXT
+  typical_hint REAL, descriptor TEXT, source TEXT
 );
 CREATE TABLE IF NOT EXISTS price_history (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name_key TEXT NOT NULL,
@@ -53,7 +54,9 @@ const DEFAULTS = {
   // filter that actually matters.
   budget: 1_000_000, min_profit_per_unit: 0, min_trip_profit: 500,
   discount_threshold_pct: 0.1, resale_target_pct: 0.95,
-  max_listing_age_min: 60, alert_trip_profit: 5_000, world: 'Windia',
+  // The live feed only carries the last ~10 minutes of sightings, measured.
+  // Anything older is a listing nobody has seen lately.
+  max_listing_age_min: 15, alert_trip_profit: 5_000, world: 'Windia',
 };
 
 const SETTING_COLUMNS = {
@@ -88,6 +91,13 @@ export function openDb(file) {
   }
   if (!columns.includes('descriptor')) {
     raw.exec('ALTER TABLE listings ADD COLUMN descriptor TEXT');
+  }
+  if (!columns.includes('source')) {
+    raw.exec('ALTER TABLE listings ADD COLUMN source TEXT');
+  }
+  const itemCols = raw.prepare('PRAGMA table_info(items)').all().map((c) => c.name);
+  if (!itemCols.includes('market_usual')) {
+    raw.exec('ALTER TABLE items ADD COLUMN market_usual INTEGER');
   }
 
   const cols = Object.keys(DEFAULTS);
@@ -131,6 +141,18 @@ export function openDb(file) {
       });
     },
 
+    // The usual market price, learned from the deals page. Kept on the item so
+    // a live listing of the same thing can be judged against it later, when
+    // the live feed itself carries no usual price.
+    setMarketUsual(name, marketUsual) {
+      raw.prepare(`
+        INSERT INTO items (name_key, name, market_usual, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(name_key) DO UPDATE SET
+          market_usual = excluded.market_usual, updated_at = excluded.updated_at
+      `).run(key(name), name, marketUsual, Date.now());
+    },
+
     // Records what an NPC pays for an item, leaving every other field alone.
     // A plain upsert would wipe the seeded sell price, which is read from a
     // NiaDB page and must not be lost to an import that does not carry it.
@@ -157,9 +179,9 @@ export function openDb(file) {
       const insertListing = raw.prepare(`
         INSERT OR IGNORE INTO listings
           (fingerprint, item_name, price, quantity, world, channel, fm_room, shop_name,
-           seller, kind, seen_at, imported_at, import_batch_id, typical_hint, descriptor)
+           seller, kind, seen_at, imported_at, import_batch_id, typical_hint, descriptor, source)
         VALUES (@fingerprint, @itemName, @price, @quantity, @world, @channel, @fmRoom,
-                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId, @typicalHint, @descriptor)
+                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId, @typicalHint, @descriptor, @source)
       `);
       const insertHistory = raw.prepare(
         `INSERT INTO price_history (name_key, price, quantity, seen_at, source, import_batch_id)
@@ -175,6 +197,7 @@ export function openDb(file) {
             fmRoom: l.fmRoom ?? null, shopName: l.shopName ?? null, seller: l.seller ?? null,
             kind: l.kind, seenAt: l.seenAt, importedAt: Date.now(), batchId,
             typicalHint: l.typicalHint ?? null, descriptor: l.descriptor ?? null,
+            source: l.source ?? null,
           });
           if (result.changes === 0) continue;
           inserted += 1;
@@ -258,7 +281,7 @@ export function openDb(file) {
     openListings: () => raw.prepare(
       `SELECT fingerprint, item_name AS itemName, price, quantity, world, channel,
               fm_room AS fmRoom, shop_name AS shopName, seller, kind, seen_at AS seenAt,
-              typical_hint AS typicalHint, descriptor
+              typical_hint AS typicalHint, descriptor, source
        FROM listings WHERE kind = 'asking'`
     ).all(),
   };

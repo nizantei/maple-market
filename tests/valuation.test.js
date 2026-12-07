@@ -42,13 +42,57 @@ describe('valuate', () => {
   });
 
   it('falls back to asking prices but marks them low confidence', () => {
-    const history = [hist(100, 'asking'), hist(200, 'asking'), hist(300, 'asking'),
-                     hist(400, 'asking'), hist(500, 'asking'), hist(600, 'asking')];
+    const history = [hist(100, 'asking'), hist(120, 'asking'), hist(140, 'asking'),
+                     hist(160, 'asking'), hist(180, 'asking'), hist(200, 'asking')];
     const ref = valuate({ item: null, history, now: NOW });
 
     expect(ref.kind).toBe('market');
-    expect(ref.marketTypical).toBe(350);
+    expect(ref.marketTypical).toBe(150);
     expect(ref.confidence).toBe('low');
+  });
+
+  it('refuses to average sightings that are too far apart to be one price', () => {
+    // A wand asked at 10,000 by one seller and 430,000 by another is two
+    // different things sharing a name. The median of 220,000 would be a lie.
+    const ref = valuate({
+      item: null, history: [hist(10_000, 'asking'), hist(430_000, 'asking')], now: NOW,
+    });
+
+    expect(ref.kind).toBe('unknown');
+  });
+
+  it('accepts a sample spread within a sane ratio', () => {
+    const ref = valuate({
+      item: null, history: [hist(10_000, 'asking'), hist(12_000, 'asking')], now: NOW,
+    });
+
+    expect(ref.kind).toBe('market');
+  });
+
+  it('refuses to price equipment from other listings of the same name', () => {
+    // Every piece rolls its own stats, so a name match is not a product match.
+    const history = [hist(10_000, 'sale'), hist(11_000, 'sale'), hist(12_000, 'sale'),
+                     hist(13_000, 'sale'), hist(14_000, 'sale')];
+
+    for (const descriptor of ['CLEAN Average (6) · 7 slots', 'W. ATK 77 (+2)', '10 slots']) {
+      expect(valuate({ item: null, history, descriptor, now: NOW }).kind).toBe('unknown');
+    }
+  });
+
+  it('still prices equipment when an NPC or a usual price says what it is worth', () => {
+    const ref = valuate({
+      item: { npcSellPrice: 5_000 }, descriptor: 'CLEAN 7 slots', now: NOW,
+    });
+
+    expect(ref).toMatchObject({ kind: 'npc', npcSell: 5_000 });
+  });
+
+  it('prices a consumable normally, since a potion is a potion', () => {
+    const history = [hist(100, 'sale'), hist(110, 'sale'), hist(120, 'sale'),
+                     hist(130, 'sale'), hist(140, 'sale')];
+    const ref = valuate({ item: null, history, descriptor: 'Potion', now: NOW });
+
+    expect(ref).toMatchObject({ kind: 'market', marketTypical: 120, confidence: 'high' });
   });
 
   it('is low confidence with fewer than five sales', () => {
