@@ -28,20 +28,35 @@ import { fingerprint } from '../lib/fingerprint.js';
 // shape is unmistakable - a quantity and a channel, tab separated - and the
 // item is recovered by reading backwards from it and the seller forwards.
 
-const HEADER = 'ITEM\tPRICE EACH';
+// The page styles this row uppercase in CSS, so a screen reading says
+// "ITEM  PRICE EACH" while the clipboard carries "Item\tPrice each". Matching
+// case-sensitively meant no real paste was ever recognised as this page.
+const HEADER = /^item\tprice each/im;
 
 const QTY = /^x\s*([\d,]+)$/i;
 const QTY_SET = /^([\d,]+)\s*sets?$/i;
-const WHERE = /ch\.?\s*\d+|room\s*\w+|not given/i;
+// Shared-shop records know the location but not how many were on offer.
+const QTY_UNKNOWN = /^unknown$/i;
+// "Direct" is a trade arranged outside a shop; both unknowns still name a row.
+const WHERE = /^(?:ch\.?\s*\d+|direct|location unknown|not given)/i;
 
 // Lines that sit inside a block but are not the item, its price, the seller or
 // the time. Exact matches only, so an item genuinely called "Each" survives.
-const NOISE = /^(each|a set|sold|new|new listing|price dropped|price raised|actions|item|qty|where|when|price each)$/i;
+const NOISE = /^(each|a set|sold|asking|new|new listing|price dropped|price raised|actions|item|qty|where|when|price each|live|selling|buying)$/i;
+// "Added 10m ago" and "Sold 12h ago" trail a row and would otherwise be read
+// as the name of the row below.
+const TRAILER = /^(added|sold|listed|updated)\b.*\bago$/i;
 const UNDER = /^(\d+(?:\.\d+)?)\s*%\s*under$/i;
 const OVER = /^(\d+(?:\.\d+)?)\s*%\s*over$/i;
+// "about usual" says the asking price is roughly the going rate, which is a
+// reference price in its own right - and one that correctly yields no margin.
+const ABOUT_USUAL = /^about usual$/i;
 
-// "just now", "Sold just now", "5m ago", "2h ago".
-const LOOKS_LIKE_TIME = /^(sold\s+)?(just now|\d+(?:\.\d+)?\s*[smhd]\b)/i;
+// "just now", "Sold just now", "5m ago", "2h ago", "Added 10m ago".
+// A row with no seller puts its time where the seller would be, so failing to
+// recognise one of these costs two rows: this one gets a timestamp for a
+// seller, and the next loses its name to the time slot.
+const LOOKS_LIKE_TIME = /^(?:(?:sold|added|listed|updated)\s+)?(?:just now|\d+(?:\.\d+)?\s*[smhd]\b)/i;
 
 // The anchor line: a quantity and a location, in that order, separated by
 // tabs, optionally preceded by a SOLD marker. Requiring both parts is what
@@ -55,12 +70,17 @@ function readAnchor(line) {
   for (const part of parts) {
     if (!part) continue;
     if (/^sold$/i.test(part)) { sold = true; continue; }
+    if (/^asking$/i.test(part)) continue;
 
     const q = QTY.exec(part) ?? QTY_SET.exec(part);
     if (q && quantity === null) {
       quantity = Number(q[1].replace(/,/g, ''));
       continue;
     }
+    // A shared-shop record names the room but not the stock. Treat the count
+    // as one rather than dropping an otherwise perfectly good row.
+    if (quantity === null && QTY_UNKNOWN.test(part)) { quantity = 1; continue; }
+
     // Only after a quantity, so "Ch 5" alone is not a row.
     if (quantity !== null && where === null && WHERE.test(part)) where = part;
   }
@@ -74,12 +94,19 @@ function readAnchor(line) {
 // not money) and nothing but noise follows it.
 function readBlock(block) {
   let underPct = null;
+  let overPct = null;
+  let aboutUsual = false;
   const kept = [];
 
   for (const line of block) {
     const under = UNDER.exec(line);
     if (under) { underPct = Number(under[1]) / 100; continue; }
-    if (OVER.test(line) || NOISE.test(line)) continue;
+
+    const over = OVER.exec(line);
+    if (over) { overPct = Number(over[1]) / 100; continue; }
+
+    if (ABOUT_USUAL.test(line)) { aboutUsual = true; continue; }
+    if (NOISE.test(line) || TRAILER.test(line)) continue;
     kept.push(line);
   }
 
@@ -93,14 +120,23 @@ function readBlock(block) {
   if (priceIndex <= 0) {
     // No money line, or the very first line is the money line and so there is
     // no name above it.
-    return { itemName: kept[0] ?? null, price: null, descriptor: null, underPct, trade };
+    return { itemName: kept[0] ?? null, price: null, descriptor: null, typicalHint: null, trade };
   }
+
+  const price = parseMeso(kept[priceIndex]);
+
+  // The page often prints how this price compares with the going rate. That
+  // is a stated reference price, far better than one inferred from sightings.
+  let typicalHint = null;
+  if (underPct !== null && underPct < 1) typicalHint = Math.round(price / (1 - underPct));
+  else if (overPct !== null) typicalHint = Math.round(price / (1 + overPct));
+  else if (aboutUsual) typicalHint = price;
 
   return {
     itemName: kept[0],
-    price: parseMeso(kept[priceIndex]),
+    price,
     descriptor: kept.slice(1, priceIndex).join(' · ') || null,
-    underPct,
+    typicalHint,
     trade,
   };
 }
@@ -108,7 +144,9 @@ function readBlock(block) {
 // "Ch 8 · Room 8" -> channel 8, room "Room 8".
 function parseWhere(text) {
   const t = String(text ?? '').trim();
-  if (!t || /not given/i.test(t)) return { channel: null, fmRoom: null };
+  if (!t || /not given|location unknown/i.test(t)) return { channel: null, fmRoom: null };
+  // Not a shop you walk to, but worth saying so rather than showing nothing.
+  if (/^direct$/i.test(t)) return { channel: null, fmRoom: 'Direct trade' };
 
   const channel = /ch\.?\s*(\d+)/i.exec(t);
   const room = /room\s*(\w+)/i.exec(t);
@@ -131,20 +169,20 @@ function parseWhen(text, now) {
 }
 
 export function looksLikeNiaDbLive(raw) {
-  return String(raw ?? '').includes(HEADER);
+  return HEADER.test(String(raw ?? ''));
 }
 
 export function parseNiaDbLive(raw, { now, world = null } = {}) {
   const text = String(raw ?? '');
-  const start = text.indexOf(HEADER);
+  const found = HEADER.exec(text);
 
-  if (start === -1) {
+  if (!found) {
     const err = new Error('This does not look like the NiaDB live Free Market page.');
     err.code = 'NOT_NIADB_LIVE';
     throw err;
   }
 
-  const all = text.slice(start).split('\n');
+  const all = text.slice(found.index).split('\n');
   const listings = [];
   const failed = [];
 
@@ -156,7 +194,7 @@ export function parseNiaDbLive(raw, { now, world = null } = {}) {
     if (!anchor) { i += 1; continue; }
 
     const block = all.slice(blockStart, i).map((l) => l.trim()).filter(Boolean);
-    const { itemName, price, descriptor, underPct, trade } = readBlock(block);
+    const { itemName, price, descriptor, typicalHint, trade } = readBlock(block);
 
     // The seller and the time sit on the next two non-empty lines. Consuming
     // them here is what stops them leaking into the following block.
@@ -205,11 +243,7 @@ export function parseNiaDbLive(raw, { now, world = null } = {}) {
       // offered as something to buy.
       kind: sold ? 'sold' : 'asking',
       seenAt: parseWhen(when, now),
-      // "16% under" beside a price states what the item usually costs, which
-      // is a far better reference than anything inferred from sightings.
-      typicalHint: underPct !== null && underPct < 1
-        ? Math.round(price / (1 - underPct))
-        : null,
+      typicalHint,
       // The grey line under the name: "Potion", "Monster Drop", "60% success".
       descriptor,
     };
