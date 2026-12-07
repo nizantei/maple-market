@@ -56,7 +56,7 @@ export function importPaste(db, rawText, { now }) {
 
   if (!parsed.ok) {
     return {
-      ok: false, error: parsed.error, preview: parsed.preview,
+      ok: false, format: parsed.format, error: parsed.error, preview: parsed.preview,
       rowsParsed: 0, rowsFailed: 0, failed: [],
       deals: [], alerts: [], unknownItems: [],
     };
@@ -83,7 +83,7 @@ export function importPaste(db, rawText, { now }) {
   if (alerts.length) db.markAlerted(alerts.map((a) => a.listing.fingerprint));
 
   return {
-    ok: true, error: null, preview: parsed.preview,
+    ok: true, format: parsed.format, error: null, preview: parsed.preview,
     rowsParsed: parsed.listings.length, rowsFailed: parsed.failed.length,
     npcPricesLearned: (parsed.npcPrices ?? []).length,
     failed: parsed.failed, deals: ranked, alerts, unknownItems,

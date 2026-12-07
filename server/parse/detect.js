@@ -1,12 +1,19 @@
 import { parseTable } from './table.js';
 import { parseNiaDbDeals, looksLikeNiaDbDeals } from './niadb-deals.js';
+import { parseNiaDbLive, looksLikeNiaDbLive } from './niadb-live.js';
 
 // Single entry point for a pasted blob. Never throws: an unreadable paste is a
 // result, not an exception, because the UI has to show the user what it saw.
 //
-// The NiaDB deals page is tried first and recognised by its own column
-// headings. Anything else falls back to a plain one-row-per-line table, which
-// is what most copied tables look like.
+// Order matters. The live page and the deals page both print a "price each"
+// column, so the live page is matched first on its exact header, and the
+// deals page on the "usual" column only it has. Anything else falls back to a
+// plain one-row-per-line table.
+const FORMATS = [
+  { name: 'niadb-live', matches: looksLikeNiaDbLive, parse: parseNiaDbLive },
+  { name: 'niadb-deals', matches: looksLikeNiaDbDeals, parse: parseNiaDbDeals },
+];
+
 export function parsePaste(raw, { now, world = null } = {}) {
   const text = String(raw ?? '');
   const preview = text.slice(0, 200);
@@ -16,11 +23,12 @@ export function parsePaste(raw, { now, world = null } = {}) {
 
   if (!text.trim()) return { ...empty, error: 'Paste was empty.' };
 
-  if (looksLikeNiaDbDeals(text)) {
+  for (const format of FORMATS) {
+    if (!format.matches(text)) continue;
     try {
-      const { listings, npcPrices, failed } = parseNiaDbDeals(text, { now, world });
+      const { listings, npcPrices = [], failed } = format.parse(text, { now, world });
       return {
-        ok: true, format: 'niadb-deals', listings, npcPrices, failed, preview, error: null,
+        ok: true, format: format.name, listings, npcPrices, failed, preview, error: null,
       };
     } catch (err) {
       return { ...empty, error: err.message };

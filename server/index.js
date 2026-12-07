@@ -5,12 +5,22 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { importPaste, currentDeals, currentUnknownItems } from './pipeline.js';
+import { loadIcons } from './icons.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const PORT = Number(process.env.PORT ?? 5173);
 
 const db = openDb(join(root, 'data', 'maple.db'));
+const icons = loadIcons(join(root, 'data', 'item-icons.json'));
+console.log(`Loaded ${icons.size} item icon names.`);
+
+// Attach the sprite URL at the edge, so the ranking code stays free of
+// presentation and the 2 MB icon map never goes to the browser.
+const withIcons = (deals) => deals.map((d) => ({
+  ...d,
+  listing: { ...d.listing, iconUrl: icons.iconUrlFor(d.listing.itemName) },
+}));
 
 // Seed NPC prices on every boot, so edits to the JSON take effect on restart.
 try {
@@ -26,27 +36,30 @@ await app.register(fastifyStatic, { root: join(root, 'web'), prefix: '/' });
 
 app.get('/api/state', () => ({
   settings: db.getSettings(),
-  deals: currentDeals(db, { now: Date.now() }),
+  deals: withIcons(currentDeals(db, { now: Date.now() })),
   unknownItems: currentUnknownItems(db, { now: Date.now() }),
   watchlist: [...db.watchlistMap().values()],
   realizedToday: db.realizedProfit(new Date().setHours(0, 0, 0, 0)),
 }));
 
-app.post('/api/import', (req) => importPaste(db, req.body?.text ?? '', { now: Date.now() }));
+app.post('/api/import', (req) => {
+  const result = importPaste(db, req.body?.text ?? '', { now: Date.now() });
+  return { ...result, deals: withIcons(result.deals), alerts: withIcons(result.alerts) };
+});
 
 app.post('/api/settings', (req) => {
   db.updateSettings(req.body ?? {});
-  return { settings: db.getSettings(), deals: currentDeals(db, { now: Date.now() }) };
+  return { settings: db.getSettings(), deals: withIcons(currentDeals(db, { now: Date.now() })) };
 });
 
 app.post('/api/chase', (req) => {
   db.recordChase({ ...req.body, notedAt: Date.now() });
-  return { deals: currentDeals(db, { now: Date.now() }) };
+  return { deals: withIcons(currentDeals(db, { now: Date.now() })) };
 });
 
 app.post('/api/item', (req) => {
   db.upsertItem({ ...req.body, updatedAt: Date.now() });
-  return { deals: currentDeals(db, { now: Date.now() }) };
+  return { deals: withIcons(currentDeals(db, { now: Date.now() })) };
 });
 
 app.post('/api/watch', (req) => {

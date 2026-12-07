@@ -16,7 +16,7 @@ CREATE TABLE IF NOT EXISTS listings (
   world TEXT, channel INTEGER, fm_room TEXT, shop_name TEXT, seller TEXT,
   kind TEXT NOT NULL, seen_at INTEGER NOT NULL,
   imported_at INTEGER NOT NULL, import_batch_id INTEGER,
-  typical_hint REAL
+  typical_hint REAL, descriptor TEXT
 );
 CREATE TABLE IF NOT EXISTS price_history (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name_key TEXT NOT NULL,
@@ -86,6 +86,9 @@ export function openDb(file) {
   if (!columns.includes('typical_hint')) {
     raw.exec('ALTER TABLE listings ADD COLUMN typical_hint REAL');
   }
+  if (!columns.includes('descriptor')) {
+    raw.exec('ALTER TABLE listings ADD COLUMN descriptor TEXT');
+  }
 
   const cols = Object.keys(DEFAULTS);
   raw.prepare(
@@ -154,9 +157,9 @@ export function openDb(file) {
       const insertListing = raw.prepare(`
         INSERT OR IGNORE INTO listings
           (fingerprint, item_name, price, quantity, world, channel, fm_room, shop_name,
-           seller, kind, seen_at, imported_at, import_batch_id, typical_hint)
+           seller, kind, seen_at, imported_at, import_batch_id, typical_hint, descriptor)
         VALUES (@fingerprint, @itemName, @price, @quantity, @world, @channel, @fmRoom,
-                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId, @typicalHint)
+                @shopName, @seller, @kind, @seenAt, @importedAt, @batchId, @typicalHint, @descriptor)
       `);
       const insertHistory = raw.prepare(
         `INSERT INTO price_history (name_key, price, quantity, seen_at, source, import_batch_id)
@@ -171,7 +174,7 @@ export function openDb(file) {
             quantity: l.quantity, world: l.world ?? null, channel: l.channel ?? null,
             fmRoom: l.fmRoom ?? null, shopName: l.shopName ?? null, seller: l.seller ?? null,
             kind: l.kind, seenAt: l.seenAt, importedAt: Date.now(), batchId,
-            typicalHint: l.typicalHint ?? null,
+            typicalHint: l.typicalHint ?? null, descriptor: l.descriptor ?? null,
           });
           if (result.changes === 0) continue;
           inserted += 1;
@@ -255,7 +258,7 @@ export function openDb(file) {
     openListings: () => raw.prepare(
       `SELECT fingerprint, item_name AS itemName, price, quantity, world, channel,
               fm_room AS fmRoom, shop_name AS shopName, seller, kind, seen_at AS seenAt,
-              typical_hint AS typicalHint
+              typical_hint AS typicalHint, descriptor
        FROM listings WHERE kind = 'asking'`
     ).all(),
   };

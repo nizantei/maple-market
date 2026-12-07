@@ -1,10 +1,14 @@
 const $ = (sel) => document.querySelector(sel);
-const fmt = (n) => Number(n).toLocaleString('en-US');
+const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 let deals = [];
 let unknownItems = [];
 let watchlist = [];
 let selected = 0;
+let view = 'cards';
+let filter = '';
 
 async function api(path, body) {
   const res = await fetch(path, body
@@ -14,100 +18,132 @@ async function api(path, body) {
   return res.json();
 }
 
-function ageClass(min) {
-  return min < 15 ? 'age-green' : min < 60 ? 'age-amber' : 'age-red';
-}
+const ageClass = (m) => (m < 15 ? 'age-green' : m < 60 ? 'age-amber' : 'age-red');
+const ageText = (m) => (m < 60 ? `${m}m` : m < 1440 ? `${Math.round(m / 60)}h` : `${Math.round(m / 1440)}d`);
 
 function routeText(l) {
-  return [l.world, l.channel ? `Ch ${l.channel}` : null, l.fmRoom, l.shopName, l.seller]
-    .filter(Boolean).join(' · ') || 'no location given';
+  return [l.channel ? `Ch ${l.channel}` : null, l.fmRoom, l.shopName]
+    .filter(Boolean).join(' · ') || 'location not given';
 }
 
-// What you can realistically resell at, and the figures that set it. The
-// target is the number that actually drives the margin, so it leads; showing
-// only an NPC price of 50 would mislead when the going rate is 35.
-function refText(deal) {
-  const r = deal.reference;
-  const basis = [];
+// A stable colour per item, so the same thing looks the same every session.
+function hueFor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return h;
+}
 
-  if (r.npcSell !== null && r.npcSell !== undefined) basis.push(`NPC ${fmt(r.npcSell)}`);
-  if (r.marketTypical !== null && r.marketTypical !== undefined) {
-    basis.push(r.source === 'history'
-      ? `your median ${fmt(r.marketTypical)} (n=${r.n})`
-      : `usual ${fmt(r.marketTypical)}`);
+function iconHtml(l) {
+  if (l.iconUrl) {
+    return `<span class="icon"><img src="${esc(l.iconUrl)}" alt=""
+      onerror="this.replaceWith(Object.assign(document.createElement('span'),
+      {className:'letter',textContent:'${esc(l.itemName[0] || '?')}'}))"></span>`;
   }
-  if (r.npcBuy !== null && r.npcBuy !== undefined) basis.push(`NPC buys ${fmt(r.npcBuy)}`);
-
-  return `${fmt(deal.target)}<span class="basis">${basis.join(' · ') || 'no reference'}</span>`;
+  return `<span class="icon" style="background:hsl(${hueFor(l.itemName)} 62% 55%)">
+    <span class="letter">${esc(l.itemName[0] || '?')}</span></span>`;
 }
 
-function render(newFingerprints = new Set()) {
-  const tbody = $('#deal-rows');
-  tbody.innerHTML = '';
-  $('#empty').hidden = deals.length > 0;
+function cardHtml(deal, index, isNew) {
+  const l = deal.listing;
+  const basis = deal.reference.marketTypical
+    ? `usual ${fmt(deal.reference.marketTypical)}`
+    : (deal.reference.npcSell ? `NPC ${fmt(deal.reference.npcSell)}` : '');
 
-  deals.forEach((deal, i) => {
-    const l = deal.listing;
-    const tr = document.createElement('tr');
-    tr.className = [
-      i === selected ? 'sel' : '',
-      deal.stale ? 'stale' : '',
-      newFingerprints.has(l.fingerprint) ? 'flash' : '',
-    ].filter(Boolean).join(' ');
+  return `
+    <article class="card ${index === selected ? 'sel' : ''} ${deal.stale ? 'stale' : ''} ${isNew ? 'flash' : ''}"
+             data-i="${index}">
+      <div class="card-top">
+        ${iconHtml(l)}
+        <div class="card-name">
+          <b>${esc(l.itemName)}</b>
+          <small>${esc(l.descriptor || basis || '')}</small>
+        </div>
+        <span class="badge ${deal.type}">${deal.type.replace('_', '-')}</span>
+      </div>
 
-    const upside = deal.upside
-      ? ` <span class="note">(+${fmt(deal.upside.unitMargin)} if resold)</span>`
-      : '';
-    const qty = deal.qtyAffordable < l.quantity
-      ? `${fmt(deal.qtyAffordable)} / ${fmt(l.quantity)}`
-      : fmt(deal.qtyAffordable);
+      <div class="money">
+        <span class="trip">+${fmt(Math.round(deal.tripProfit))}</span>
+        <span class="per">${fmt(deal.qtyAffordable)} × ${fmt(Math.round(deal.unitMargin * 100) / 100)}</span>
+      </div>
 
-    tr.innerHTML = `
-      <td>${l.itemName}</td>
-      <td><span class="badge ${deal.type}">${deal.type.replace('_', '-')}</span></td>
-      <td>${fmt(l.price)}</td>
-      <td>${refText(deal)}</td>
-      <td>${fmt(deal.unitMargin)}${upside}</td>
-      <td>${qty}</td>
-      <td class="trip">${fmt(deal.tripProfit)}</td>
-      <td class="${ageClass(deal.ageMin)}">${deal.ageMin}m</td>
-      <td class="route" data-i="${i}">${routeText(l)}</td>
-    `;
-    tbody.appendChild(tr);
+      <div class="flow">
+        buy <b>${fmt(l.price)}</b>
+        <span class="arrow">→</span>
+        sell <b>${fmt(deal.target)}</b>
+        ${basis ? `<span>· ${basis}</span>` : ''}
+      </div>
+
+      <div class="card-foot">
+        <span class="route">${esc(routeText(l))}
+          ${l.seller ? `<span class="seller">· ${esc(l.seller)}</span>` : ''}</span>
+        <span class="age ${ageClass(deal.ageMin)}">${ageText(deal.ageMin)}</span>
+      </div>
+    </article>`;
+}
+
+function visibleDeals() {
+  if (!filter) return deals;
+  const q = filter.toLowerCase();
+  return deals.filter((d) => {
+    const l = d.listing;
+    return `${l.itemName} ${l.descriptor ?? ''} ${l.seller ?? ''} ch ${l.channel ?? ''} ${l.fmRoom ?? ''}`
+      .toLowerCase().includes(q);
   });
 }
 
-function renderUnknown() {
-  const panel = $('#unknown-panel');
-  const list = $('#unknown-list');
-  panel.hidden = unknownItems.length === 0;
-  list.innerHTML = '';
+function render(newFingerprints = new Set()) {
+  const list = visibleDeals();
+  $('#empty').hidden = list.length > 0;
+  $('#deal-cards').hidden = view !== 'cards';
+  $('#trip-view').hidden = view !== 'trips';
 
-  for (const name of unknownItems) {
-    const li = document.createElement('li');
-    li.innerHTML = `
-      <span>${name}</span>
-      <span>
-        <input type="number" min="1" placeholder="NPC price" data-name="${name}">
-        <button data-name="${name}">Save</button>
-      </span>
-    `;
-    list.appendChild(li);
+  if (view === 'cards') {
+    $('#deal-cards').innerHTML = list
+      .map((d) => cardHtml(d, deals.indexOf(d), newFingerprints.has(d.listing.fingerprint)))
+      .join('');
+    return;
   }
+
+  // One trip per channel: everything you can buy without changing channel,
+  // worth most first, because that is the order worth walking.
+  const byChannel = new Map();
+  for (const d of list) {
+    const ch = d.listing.channel ?? 0;
+    if (!byChannel.has(ch)) byChannel.set(ch, []);
+    byChannel.get(ch).push(d);
+  }
+
+  // Listings with no channel cannot be walked to, so they go last however much
+  // they are nominally worth.
+  const groups = [...byChannel.entries()]
+    .map(([ch, ds]) => ({ ch, ds, total: ds.reduce((s, d) => s + d.tripProfit, 0) }))
+    .sort((a, b) => (a.ch ? 0 : 1) - (b.ch ? 0 : 1) || b.total - a.total);
+
+  $('#trip-view').innerHTML = groups.map((g) => `
+    <section class="trip-group">
+      <div class="trip-head">
+        <span>${g.ch ? `Channel ${g.ch}` : 'No channel given'}</span>
+        <small>${g.ds.length} ${g.ds.length === 1 ? 'stop' : 'stops'}</small>
+        <span class="sum">+${fmt(Math.round(g.total))}</span>
+      </div>
+      <div class="cards">
+        ${g.ds.map((d) => cardHtml(d, deals.indexOf(d), newFingerprints.has(d.listing.fingerprint))).join('')}
+      </div>
+    </section>`).join('');
+}
+
+function renderUnknown() {
+  $('#unknown-panel').hidden = unknownItems.length === 0;
+  $('#unknown-list').innerHTML = unknownItems.map((name) => `
+    <li><span>${esc(name)}</span>
+      <span><input type="number" min="1" placeholder="NPC price" data-name="${esc(name)}">
+      <button data-name="${esc(name)}">Save</button></span></li>`).join('');
 }
 
 function renderWatchlist() {
-  const list = $('#watch-list');
-  list.innerHTML = '';
-
-  for (const entry of watchlist) {
-    const li = document.createElement('li');
-    li.innerHTML = `
-      <span>${entry.itemName} &le; ${fmt(entry.maxBuyPrice)}</span>
-      <button data-remove="${entry.itemName}">Remove</button>
-    `;
-    list.appendChild(li);
-  }
+  $('#watch-list').innerHTML = watchlist.map((w) => `
+    <li><span>${esc(w.itemName)} &le; ${fmt(w.maxBuyPrice)}</span>
+      <button data-remove="${esc(w.itemName)}">Remove</button></li>`).join('');
 }
 
 async function chase(index, outcome) {
@@ -125,22 +161,22 @@ async function chase(index, outcome) {
 }
 
 function copyRoute(index) {
-  const deal = deals[index];
-  if (deal) navigator.clipboard.writeText(routeText(deal.listing)).catch(() => {});
+  const d = deals[index];
+  if (d) navigator.clipboard.writeText(`${d.listing.itemName} — ${routeText(d.listing)}`).catch(() => {});
 }
 
 function notify(alerts) {
   if (!alerts.length) return;
 
-  if (Notification.permission === 'granted') {
+  if (window.Notification && Notification.permission === 'granted') {
     for (const a of alerts.slice(0, 3)) {
-      new Notification(`${a.listing.itemName} — ${fmt(a.tripProfit)} profit`, {
+      new Notification(`${a.listing.itemName} — +${fmt(Math.round(a.tripProfit))}`, {
         body: `${fmt(a.listing.price)} each · ${routeText(a.listing)}`,
+        icon: a.listing.iconUrl ?? undefined,
       });
     }
   }
 
-  // Short beep, generated so there is no audio file to ship.
   try {
     const ctx = new AudioContext();
     const osc = ctx.createOscillator();
@@ -165,7 +201,7 @@ async function refresh() {
   unknownItems = state.unknownItems ?? [];
   watchlist = state.watchlist;
   fillSettings(state.settings);
-  $('#realized').textContent = `${fmt(state.realizedToday)} mesos realized`;
+  $('#realized').textContent = `${fmt(state.realizedToday)} mesos`;
   $('#status').textContent = `${deals.length} deals · ${state.settings.world}`;
   render();
   renderWatchlist();
@@ -177,11 +213,14 @@ $('#import-btn').addEventListener('click', async () => {
   if (!text.trim()) return;
 
   const report = $('#import-report');
+  report.className = '';
+  report.textContent = 'reading…';
+
   const result = await api('/api/import', { text });
 
   if (!result.ok) {
     report.className = 'error';
-    report.textContent = `Could not read that. ${result.error} Saw: "${result.preview.slice(0, 80)}…"`;
+    report.textContent = `Could not read that. ${result.error}`;
     return;
   }
 
@@ -189,12 +228,12 @@ $('#import-btn').addEventListener('click', async () => {
   deals = result.deals;
   unknownItems = result.unknownItems;
 
-  report.className = '';
   report.textContent = [
-    `parsed ${result.rowsParsed}`,
+    `${result.format.replace('niadb-', 'NiaDB ')}`,
+    `${result.rowsParsed} rows`,
     `${result.deals.length} deals`,
-    result.rowsFailed ? `${result.rowsFailed} lines unreadable` : null,
-    result.unknownItems.length ? `${result.unknownItems.length} without a reference price` : null,
+    result.npcPricesLearned ? `${result.npcPricesLearned} NPC prices` : null,
+    result.rowsFailed ? `${result.rowsFailed} unreadable` : null,
   ].filter(Boolean).join(' · ');
 
   $('#paste').value = '';
@@ -205,78 +244,83 @@ $('#import-btn').addEventListener('click', async () => {
   $('#status').textContent = `${deals.length} deals`;
 });
 
-$('#settings').addEventListener('submit', async (event) => {
-  event.preventDefault();
+$('#settings').addEventListener('submit', async (e) => {
+  e.preventDefault();
   const patch = {};
-  for (const input of event.target.elements) {
-    if (input.name) patch[input.name] = Number(input.value);
-  }
-  const result = await api('/api/settings', patch);
-  deals = result.deals;
+  for (const input of e.target.elements) if (input.name) patch[input.name] = Number(input.value);
+  deals = (await api('/api/settings', patch)).deals;
   render();
 });
 
-$('#deal-rows').addEventListener('click', (event) => {
-  const cell = event.target.closest('.route');
-  if (!cell) return;
-  const i = Number(cell.dataset.i);
+$('#filter').addEventListener('input', (e) => { filter = e.target.value.trim(); render(); });
+
+$('#view-cards').addEventListener('click', () => {
+  view = 'cards';
+  $('#view-cards').classList.add('on'); $('#view-trips').classList.remove('on');
+  render();
+});
+$('#view-trips').addEventListener('click', () => {
+  view = 'trips';
+  $('#view-trips').classList.add('on'); $('#view-cards').classList.remove('on');
+  render();
+});
+
+document.addEventListener('click', (e) => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  const i = Number(card.dataset.i);
   selected = i;
   copyRoute(i);
   chase(i, 'bought');
 });
 
-// Give an unmatched item its NPC price inline, then re-rank immediately.
-$('#unknown-list').addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-name]');
+$('#unknown-list').addEventListener('click', async (e) => {
+  const button = e.target.closest('button[data-name]');
   if (!button) return;
 
   const name = button.dataset.name;
-  const input = $(`#unknown-list input[data-name="${name}"]`);
-  const price = Number(input.value);
+  const price = Number($(`#unknown-list input[data-name="${CSS.escape(name)}"]`).value);
   if (!price || price < 1) return;
 
-  const result = await api('/api/item', {
-    name, npcSellPrice: price, npcBuyPrice: null,
-    sourceUrl: 'entered by hand',
-  });
-
-  deals = result.deals;
+  deals = (await api('/api/item', {
+    name, npcSellPrice: price, npcBuyPrice: null, sourceUrl: 'entered by hand',
+  })).deals;
   unknownItems = unknownItems.filter((n) => n !== name);
   render();
   renderUnknown();
 });
 
-$('#watch-form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const form = event.target;
-  const result = await api('/api/watch', {
-    itemName: form.itemName.value.trim(),
-    maxBuyPrice: Number(form.maxBuyPrice.value),
-    alertOn: 1,
-  });
-  watchlist = result.watchlist;
-  form.reset();
+$('#watch-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  watchlist = (await api('/api/watch', {
+    itemName: f.itemName.value.trim(), maxBuyPrice: Number(f.maxBuyPrice.value), alertOn: 1,
+  })).watchlist;
+  f.reset();
   renderWatchlist();
 });
 
-$('#watch-list').addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-remove]');
+$('#watch-list').addEventListener('click', async (e) => {
+  const button = e.target.closest('button[data-remove]');
   if (!button) return;
-  const result = await api('/api/watch', { itemName: button.dataset.remove, remove: true });
-  watchlist = result.watchlist;
+  watchlist = (await api('/api/watch', { itemName: button.dataset.remove, remove: true })).watchlist;
   renderWatchlist();
 });
 
-document.addEventListener('keydown', (event) => {
-  if (event.target.matches('input, textarea')) return;
-  if (event.key === 'j') { selected = Math.min(selected + 1, deals.length - 1); render(); }
-  else if (event.key === 'k') { selected = Math.max(selected - 1, 0); render(); }
-  else if (event.key === 'Enter') { copyRoute(selected); chase(selected, 'bought'); }
-  else if (event.key === 'x') { chase(selected, 'ignored'); }
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && !e.target.matches('input, textarea')) { e.preventDefault(); $('#filter').focus(); return; }
+  if (e.target.matches('input, textarea')) return;
+
+  const list = visibleDeals();
+  if (e.key === 'j') { selected = Math.min(selected + 1, deals.length - 1); render(); }
+  else if (e.key === 'k') { selected = Math.max(selected - 1, 0); render(); }
+  else if (e.key === 'Enter') { copyRoute(selected); chase(selected, 'bought'); }
+  else if (e.key === 'x') { chase(selected, 'ignored'); }
+  else return;
+
+  if (list.length) document.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest' });
 });
 
-if ('Notification' in window && Notification.permission === 'default') {
-  Notification.requestPermission();
-}
+if (window.Notification && Notification.permission === 'default') Notification.requestPermission();
 
 refresh().catch((err) => { $('#status').textContent = `error: ${err.message}`; });

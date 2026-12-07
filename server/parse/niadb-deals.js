@@ -15,7 +15,7 @@ import { fingerprint } from '../lib/fingerprint.js';
 
 const SECTIONS = [
   // Item | Price each | Usual | Under | Where | Priced/Seen
-  { kind: 'listing', match: /price\s*each/i },
+  { kind: 'listing', match: /price\s*each[	 ]+usual/i },
   // Item | NPC Sell-back | Usual | NPC pays
   { kind: 'npcBuyback', match: /npc\s*sell-?back/i },
 ];

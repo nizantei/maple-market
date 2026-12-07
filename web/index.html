@@ -3,54 +3,58 @@
 <head>
   <meta charset="utf-8">
   <title>Maple Market</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%233fb950'/%3E%3Ctext x='8' y='12' font-size='11' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='%2306200c'%3EM%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f6df6'/%3E%3Ctext x='8' y='12' font-size='11' font-family='sans-serif' font-weight='bold' text-anchor='middle' fill='white'%3EM%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>Maple Market</h1>
+    <h1>Maple<span>Market</span></h1>
     <div id="status">loading…</div>
   </header>
 
   <section id="import">
     <textarea id="paste" rows="3"
-      placeholder="On the NiaDB deals page press Ctrl+A then Ctrl+C, and paste it here. No need to select the table — the whole page is fine."></textarea>
+      placeholder="On a NiaDB Free Market page press Ctrl+A then Ctrl+C, and paste it here. No need to select anything — the whole page is fine."></textarea>
     <div class="import-actions">
-      <a class="btn open-niadb" href="https://meowdb.com/msclassic/free-market/deals"
-         target="_blank" rel="noopener">1 · Open NiaDB deals ↗</a>
+      <a class="btn open-niadb" href="https://meowdb.com/msclassic/free-market"
+         target="_blank" rel="noopener">1 · Live prices ↗</a>
+      <a class="btn" href="https://meowdb.com/msclassic/free-market/deals"
+         target="_blank" rel="noopener" style="background:var(--risk)">1b · Deals page ↗</a>
       <button id="import-btn">2 · Import paste</button>
-      <a class="btn-quiet" href="https://meowdb.com/msclassic/free-market"
-         target="_blank" rel="noopener">all Windia prices ↗</a>
     </div>
     <div id="import-report"></div>
   </section>
 
   <main>
-    <table id="deals">
-      <thead>
-        <tr>
-          <th>Item</th><th>Type</th><th>Buy</th><th>Resell at</th>
-          <th>Margin</th><th>Qty</th><th>Trip profit</th><th>Age</th><th>Route</th>
-        </tr>
-      </thead>
-      <tbody id="deal-rows"></tbody>
-    </table>
-    <p id="empty" hidden>No deals. Paste some data, or loosen your thresholds.</p>
+    <div id="toolbar">
+      <input id="filter" type="search" placeholder="Filter by item, channel, room or seller…">
+      <div class="seg">
+        <button id="view-cards" class="on">Best deals</button>
+        <button id="view-trips">Trips by channel</button>
+      </div>
+    </div>
+
+    <div id="deal-cards"></div>
+    <div id="trip-view" hidden></div>
+    <p id="empty" hidden>No deals yet. Paste a NiaDB page above, or loosen your thresholds.</p>
 
     <section id="unknown-panel" hidden>
       <h2>No reference price</h2>
-      <p class="note">These were seen but cannot be judged. Give each one its NPC selling
-        price (read it off NiaDB) and it will be ranked from now on.</p>
+      <p class="note">Seen, but impossible to judge. Give one its NPC selling price
+        (read it off NiaDB) and it gets ranked from then on.</p>
       <ul id="unknown-list"></ul>
     </section>
   </main>
 
   <aside>
+    <h2>Today</h2>
+    <p id="realized">—</p>
+
     <h2>Watchlist</h2>
     <form id="watch-form">
       <label>Item <input name="itemName" required></label>
       <label>Buy at or below <input name="maxBuyPrice" type="number" min="1" required></label>
-      <button type="submit">Watch</button>
+      <button type="submit">Watch it</button>
     </form>
     <ul id="watch-list"></ul>
 
@@ -58,7 +62,7 @@
     <form id="settings">
       <label>Budget <input name="budget" type="number" min="1"></label>
       <label>Min trip profit <input name="minTripProfit" type="number" min="0"></label>
-      <label>Min profit / unit <input name="minProfitPerUnit" type="number" min="0"></label>
+      <label>Min profit / unit <input name="minProfitPerUnit" type="number" min="0" step="0.1"></label>
       <label>Discount threshold <input name="discountThresholdPct" type="number" step="0.01" min="0" max="0.99"></label>
       <label>Resale target <input name="resaleTargetPct" type="number" step="0.01" min="0.01" max="1"></label>
       <label>Max age (min) <input name="maxListingAgeMin" type="number" min="1"></label>
@@ -66,15 +70,14 @@
       <button type="submit">Save</button>
     </form>
 
-    <h2>Today</h2>
-    <p id="realized">—</p>
-
     <h2>Keys</h2>
-    <p class="keys"><kbd>j</kbd>/<kbd>k</kbd> move · <kbd>Enter</kbd> chase + copy route · <kbd>x</kbd> dismiss</p>
+    <p class="keys"><kbd>j</kbd> <kbd>k</kbd> move · <kbd>Enter</kbd> buy + copy route
+      · <kbd>x</kbd> dismiss · <kbd>/</kbd> filter</p>
   </aside>
 
   <footer>
-    Price and item data from <a href="https://meowdb.com/msclassic" target="_blank" rel="noopener">NiaDB</a>.
+    Prices and item data from <a href="https://meowdb.com/msclassic" target="_blank" rel="noopener">NiaDB</a>.
+    Item sprites from <a href="https://maplestory.io" target="_blank" rel="noopener">maplestory.io</a>.
     Personal use only. MapleStory is a trademark of NEXON; this tool is unaffiliated.
   </footer>
 
