@@ -106,7 +106,7 @@ function renderSummary(list) {
   $('#summary').innerHTML = `
     <b>${solid.length} worth walking to</b> right now
     <span class="muted">· ${shaky} unverified · ${stale} too old to trust
-    · the live feed only covers the last ~10 minutes, so paste again every few minutes</span>`;
+    · keep the Live prices tab open, it gathers ~3-4 rows a minute</span>`;
 }
 
 function render(newFingerprints = new Set()) {
