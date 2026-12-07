@@ -29,12 +29,18 @@ MapleStory is a trademark of NEXON. This is an unaffiliated fan tool.
 
 ## Run it
 
+On Windows, double-click **`maple-market.bat`**. It installs dependencies on first run,
+starts the server, and opens the page. If it is already running it just opens the page
+instead of starting a second copy. Close the window to stop it.
+
+Or by hand:
+
 ```bash
 npm install
 npm start
 ```
 
-Then open <http://127.0.0.1:5173> and allow notifications.
+Either way the app is at <http://127.0.0.1:5173>. Allow notifications when asked.
 
 To import: open NiaDB's Free Market deals page in a browser, press **Ctrl+A** then
 **Ctrl+C**, and paste into the box at the top of the page. There is no need to select the
